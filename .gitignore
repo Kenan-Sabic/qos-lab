@@ -1,0 +1,5 @@
+results/
+traffic/logs/
+traffic/__pycache__/
+**/__pycache__/
+**/*.pyc
