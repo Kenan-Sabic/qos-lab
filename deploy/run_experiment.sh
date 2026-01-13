@@ -19,16 +19,38 @@ require_cmd ssh
 require_cmd rsync
 require_cmd python3
 require_cmd date
+require_cmd git
 
 SCENARIO_REL="${1:-traffic/scenarios/scenario3.json}"
 RUN_ID="${2:-run_$(date +%Y%m%d_%H%M%S)}"
 
+# --- mode + notes parsing (simple) ---
+MODE="${3:-qos}"
+NOTES="${4:-}"
+
+# Backwards-friendly: if 3rd arg isn't baseline/qos, treat it as notes and default mode=qos
+if [[ "${MODE}" != "qos" && "${MODE}" != "baseline" ]]; then
+  NOTES="${3:-}"
+  MODE="qos"
+fi
+
 RESULTS_DIR="${ROOT_DIR}/results/${RUN_ID}"
 mkdir -p "${RESULTS_DIR}"
 
+# --- git provenance ---
+GIT_COMMIT="$(git -C "${ROOT_DIR}" rev-parse --short HEAD)"
+GIT_DIRTY="false"
+git -C "${ROOT_DIR}" diff --quiet || GIT_DIRTY="true"
+git -C "${ROOT_DIR}" diff --cached --quiet || GIT_DIRTY="true"
+
+TS="$(date -Iseconds)"
+
 echo "[run] scenario=${SCENARIO_REL}"
 echo "[run] run_id=${RUN_ID}"
+echo "[run] mode=${MODE}"
 echo "[run] results_dir=${RESULTS_DIR}"
+echo "[run] git_commit=${GIT_COMMIT} dirty=${GIT_DIRTY}"
+[[ -n "${NOTES}" ]] && echo "[run] notes=${NOTES}"
 
 # -------- inventory helpers (python stdlib) --------
 get_device_by_tag() {
@@ -67,41 +89,73 @@ read -r R_NAME R_USER R_IP R_DEST R_PUSH < <(get_device_by_tag receiver)
 echo "[run] sender=${S_NAME} ${S_USER}@${S_IP}:${S_DEST}"
 echo "[run] receiver=${R_NAME} ${R_USER}@${R_IP}:${R_DEST}"
 
+# --- write metadata.json early ---
+python3 - <<PY
+import json, os
+meta = {
+  "run_id": "${RUN_ID}",
+  "timestamp": "${TS}",
+  "mode": "${MODE}",
+  "scenario_rel": "${SCENARIO_REL}",
+  "git_commit": "${GIT_COMMIT}",
+  "git_dirty": ${GIT_DIRTY^},
+  "inventory_file": "inventory/devices.json",
+  "notes": "${NOTES}",
+  "sender": {"name":"${S_NAME}","ip":"${S_IP}","dest":"${S_DEST}"},
+  "receiver": {"name":"${R_NAME}","ip":"${R_IP}","dest":"${R_DEST}"}
+}
+out = os.path.join("${RESULTS_DIR}", "metadata.json")
+with open(out, "w") as f:
+    json.dump(meta, f, indent=2)
+print(f"[run] wrote {out}")
+PY
+
 # -------- 1) push latest files everywhere --------
 echo "[run] pushing repo content to devices..."
 bash "${ROOT_DIR}/deploy/push_all.sh"
 
-# -------- 2) apply QoS on all dist routers --------
-echo "[run] applying QoS policy on dist routers..."
-while read -r D_NAME D_USER D_IP D_DEST D_PUSH; do
-  echo "  - ${D_NAME} ${D_USER}@${D_IP}"
-  ssh "${SSH_OPTS[@]}" "${D_USER}@${D_IP}" \
-    "python3 '${D_DEST}/apply.py' '${D_DEST}/policy.json'"
-done < <(get_devices_by_tag dist)
+# Save exact scenario/policy used into results for reproducibility
+cp -f "${ROOT_DIR}/${SCENARIO_REL}" "${RESULTS_DIR}/scenario.json" || true
+cp -f "${ROOT_DIR}/qos/policy.json" "${RESULTS_DIR}/policy.json" || true
+
+# -------- 2) apply/clear QoS on all dist routers --------
+if [[ "${MODE}" == "qos" ]]; then
+  echo "[run] applying QoS policy on dist routers..."
+  while read -r D_NAME D_USER D_IP D_DEST D_PUSH; do
+    echo "  - ${D_NAME} ${D_USER}@${D_IP}"
+    ssh "${SSH_OPTS[@]}" "${D_USER}@${D_IP}" \
+      "python3 '${D_DEST}/apply.py' '${D_DEST}/policy.json'"
+  done < <(get_devices_by_tag dist)
+else
+  echo "[run] clearing QoS on dist routers (baseline mode)..."
+  while read -r D_NAME D_USER D_IP D_DEST D_PUSH; do
+    echo "  - ${D_NAME} ${D_USER}@${D_IP}"
+    ssh "${SSH_OPTS[@]}" "${D_USER}@${D_IP}" \
+      "python3 '${D_DEST}/baseline.py' --iface eth2"
+  done < <(get_devices_by_tag dist)
+fi
 
 # -------- 3) start receiver (remote background) --------
 echo "[run] starting receiver on ${R_NAME}..."
-# Ensure logs dir exists and truncate old receiver log
-ssh "${SSH_OPTS[@]}" "${R_USER}@${R_IP}" "mkdir -p '${R_DEST}/logs' && rm -f '${R_DEST}/logs/receiver.jsonl'"
+ssh "${SSH_OPTS[@]}" "${R_USER}@${R_IP}" "mkdir -p '${R_DEST}/logs' && rm -f '${R_DEST}/logs/'*"
 
-# Start receiver in background, capture PID
-RX_CMD="cd '${R_DEST}' && nohup env PYTHONDONTWRITEBYTECODE=1 doas python3 receiver.py --out ./logs/receiver.jsonl --truncate --report-interval 1 --duration 90 > ./logs/receiver.stdout 2>&1 & echo \$!"
+RX_CMD="cd '${R_DEST}' && nohup env PYTHONDONTWRITEBYTECODE=1 doas python3 -u receiver.py --out ./logs/receiver.jsonl --truncate --report-interval 1 --duration 90 > ./logs/receiver.stdout 2>&1 & echo \$!"
 RX_PID="$(ssh "${SSH_OPTS[@]}" "${R_USER}@${R_IP}" "${RX_CMD}")"
 echo "[run] receiver pid=${RX_PID}"
 
 # -------- 4) run sender scenario --------
 echo "[run] running sender scenario on ${S_NAME}..."
-ssh "${SSH_OPTS[@]}" "${S_USER}@${S_IP}" "mkdir -p '${S_DEST}/logs' && rm -f '${S_DEST}/logs/sender.jsonl'"
+ssh "${SSH_OPTS[@]}" "${S_USER}@${S_IP}" "mkdir -p '${S_DEST}/logs' && rm -f '${S_DEST}/logs/'*"
 
-# Copy scenario to results (local record)
-cp -f "${ROOT_DIR}/${SCENARIO_REL}" "${RESULTS_DIR}/scenario.json"
-
-# Run sender (foreground)
 TX_CMD="cd '${S_DEST}' && env PYTHONDONTWRITEBYTECODE=1 doas python3 run.py --scenario './scenarios/$(basename "${SCENARIO_REL}")' --out ./logs/sender.jsonl --stats-interval 1"
 ssh "${SSH_OPTS[@]}" "${S_USER}@${S_IP}" "${TX_CMD}"
 
 echo "[run] sender finished. waiting briefly for receiver to flush..."
 sleep 2
+# wrapping up receiver properly
+echo "[run] stopping receiver pid=${RX_PID}..."
+ssh "${SSH_OPTS[@]}" "${R_USER}@${R_IP}" "kill -INT ${RX_PID} >/dev/null 2>&1 || true"
+sleep 1
 
 # -------- 5) snapshot QoS stats --------
 echo "[run] collecting QoS snapshots..."
@@ -113,10 +167,19 @@ done < <(get_devices_by_tag dist)
 
 # -------- 6) pull logs/results --------
 echo "[run] pulling logs into ${RESULTS_DIR}..."
-# Pull sender logs
 rsync -av -e "${RSYNC_SSH}" "${S_USER}@${S_IP}:${S_DEST}/logs/" "${RESULTS_DIR}/${S_NAME}_logs/" || true
-# Pull receiver logs
 rsync -av -e "${RSYNC_SSH}" "${R_USER}@${R_IP}:${R_DEST}/logs/" "${RESULTS_DIR}/${R_NAME}_logs/" || true
+
+# -------- 7) append a run record (runs/runs.csv) --------
+mkdir -p "${ROOT_DIR}/runs"
+RUNS_CSV="${ROOT_DIR}/runs/runs.csv"
+if [[ ! -f "${RUNS_CSV}" ]]; then
+  echo "run_id,timestamp,mode,commit,dirty,scenario,notes" > "${RUNS_CSV}"
+fi
+
+NOTES_ESC="${NOTES//\"/\"\"}"
+echo "${RUN_ID},${TS},${MODE},${GIT_COMMIT},${GIT_DIRTY},${SCENARIO_REL},\"${NOTES_ESC}\"" >> "${RUNS_CSV}"
+echo "[run] appended ${RUNS_CSV}"
 
 echo "[run] done ✅"
 echo "[run] results saved: ${RESULTS_DIR}"
