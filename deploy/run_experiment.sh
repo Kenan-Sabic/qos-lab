@@ -4,6 +4,48 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 INV="${ROOT_DIR}/inventory/devices.json"
 
+# Defaults (env MODE still supported)
+MODE="${MODE:-qos}"
+SCENARIO_REL="traffic/scenarios/scenario3.json"
+RUN_HINT=""
+NOTES=""
+
+# Parse args
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --mode)
+      MODE="$2"; shift 2;;
+    --scenario)
+      SCENARIO_REL="$2"; shift 2;;
+    --run-id|--id)
+      RUN_HINT="$2"; shift 2;;
+    --label)
+      RUN_HINT="$2"; shift 2;;
+    --notes)
+      NOTES="$2"; shift 2;;
+    *)
+      # Backward compatible positional args:
+      # run_experiment.sh <scenario_rel> [run_hint] [notes]
+      if [[ "$SCENARIO_REL" == "traffic/scenarios/scenario3.json" && -n "$1" ]]; then
+        SCENARIO_REL="$1"; shift; continue
+      fi
+      if [[ -z "$RUN_HINT" ]]; then
+        RUN_HINT="$1"; shift; continue
+      fi
+      if [[ -z "$NOTES" ]]; then
+        NOTES="$1"; shift; continue
+      fi
+      echo "[run] ERROR: unknown arg: $1" >&2
+      exit 1;;
+  esac
+done
+
+# Validate mode once (after parsing)
+if [[ "${MODE}" != "qos" && "${MODE}" != "baseline" && "${MODE}" != "controller" ]]; then
+  echo "[run] ERROR: --mode must be qos|baseline|controller (got: ${MODE})" >&2
+  exit 1
+fi
+
 SSH_KEY="${SSH_KEY:-$HOME/.ssh/gns3_lab}"
 SSH_OPTS=(
   -i "${SSH_KEY}"
@@ -14,43 +56,75 @@ SSH_OPTS=(
 )
 RSYNC_SSH="ssh ${SSH_OPTS[*]}"
 
+
 require_cmd() { command -v "$1" >/dev/null 2>&1 || { echo "Missing required command: $1" >&2; exit 1; }; }
 require_cmd ssh
 require_cmd rsync
 require_cmd python3
 require_cmd date
-require_cmd git
+command -v git >/dev/null 2>&1 || echo "[run] warning: git not found; metadata will use nogit"
 
-SCENARIO_REL="${1:-traffic/scenarios/scenario3.json}"
-RUN_ID="${2:-run_$(date +%Y%m%d_%H%M%S)}"
+# --- git info (best-effort) ---
+GIT_COMMIT="$(git -C "${ROOT_DIR}" rev-parse --short HEAD 2>/dev/null || echo 'nogit')"
+if git -C "${ROOT_DIR}" diff --quiet 2>/dev/null && git -C "${ROOT_DIR}" diff --cached --quiet 2>/dev/null; then
+  GIT_DIRTY="false"
+else
+  GIT_DIRTY="true"
+fi
 
-# --- mode + notes parsing (simple) ---
-MODE="${3:-qos}"
-NOTES="${4:-}"
+# --- scenario short name ---
+SCENARIO_BASE="$(basename "${SCENARIO_REL}" .json)"   # scenario2
 
-# Backwards-friendly: if 3rd arg isn't baseline/qos, treat it as notes and default mode=qos
-if [[ "${MODE}" != "qos" && "${MODE}" != "baseline" ]]; then
-  NOTES="${3:-}"
-  MODE="qos"
+# --- link rate (source of truth: policy.json link_mbit if present; else 200) ---
+LINK_MBIT="$(python3 - <<PY
+import json, sys
+p='${ROOT_DIR}/qos/policy.json'
+try:
+    d=json.load(open(p))
+    print(int(d.get('link_mbit', 200)))
+except Exception:
+    print(200)
+PY
+)"
+
+# --- timestamp ---
+TS_ID="$(date +%Y%m%d_%H%M%S)"
+TS_ISO="$(date --iso-8601=seconds)"
+
+# --- label sanitization (optional) ---
+sanitize_label() {
+  # lowercase, replace spaces and bad chars with underscore, trim underscores
+  echo "$1" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/_/g; s/^_+|_+$//g'
+}
+
+LABEL=""
+RUN_ID=""
+
+if [[ -z "${RUN_HINT}" ]]; then
+  # fully auto
+  RUN_ID="${TS_ID}__${MODE}__${SCENARIO_BASE}__link${LINK_MBIT}__${GIT_COMMIT}"
+elif [[ "${RUN_HINT}" == *"__"* ]]; then
+  # treat as explicit run_id
+  RUN_ID="${RUN_HINT}"
+else
+  # treat as label
+  LABEL="$(sanitize_label "${RUN_HINT}")"
+  if [[ -n "${LABEL}" ]]; then
+    RUN_ID="${TS_ID}__${MODE}__${SCENARIO_BASE}__link${LINK_MBIT}__${GIT_COMMIT}__${LABEL}"
+  else
+    RUN_ID="${TS_ID}__${MODE}__${SCENARIO_BASE}__link${LINK_MBIT}__${GIT_COMMIT}"
+  fi
 fi
 
 RESULTS_DIR="${ROOT_DIR}/results/${RUN_ID}"
 mkdir -p "${RESULTS_DIR}"
 
-# --- git provenance ---
-GIT_COMMIT="$(git -C "${ROOT_DIR}" rev-parse --short HEAD)"
-GIT_DIRTY="false"
-git -C "${ROOT_DIR}" diff --quiet || GIT_DIRTY="true"
-git -C "${ROOT_DIR}" diff --cached --quiet || GIT_DIRTY="true"
-
-TS="$(date -Iseconds)"
-
 echo "[run] scenario=${SCENARIO_REL}"
-echo "[run] run_id=${RUN_ID}"
 echo "[run] mode=${MODE}"
+echo "[run] run_id=${RUN_ID}"
 echo "[run] results_dir=${RESULTS_DIR}"
 echo "[run] git_commit=${GIT_COMMIT} dirty=${GIT_DIRTY}"
-[[ -n "${NOTES}" ]] && echo "[run] notes=${NOTES}"
+echo "[run] notes=${NOTES}"
 
 # -------- inventory helpers (python stdlib) --------
 get_device_by_tag() {
@@ -90,25 +164,32 @@ echo "[run] sender=${S_NAME} ${S_USER}@${S_IP}:${S_DEST}"
 echo "[run] receiver=${R_NAME} ${R_USER}@${R_IP}:${R_DEST}"
 
 # --- write metadata.json early ---
-python3 - <<PY
-import json, os
-meta = {
+cat > "${RESULTS_DIR}/metadata.json" <<JSON
+{
   "run_id": "${RUN_ID}",
-  "timestamp": "${TS}",
+  "timestamp": "${TS_ISO}",
   "mode": "${MODE}",
   "scenario_rel": "${SCENARIO_REL}",
   "git_commit": "${GIT_COMMIT}",
-  "git_dirty": ${GIT_DIRTY^},
+  "git_dirty": ${GIT_DIRTY},
   "inventory_file": "inventory/devices.json",
-  "notes": "${NOTES}",
-  "sender": {"name":"${S_NAME}","ip":"${S_IP}","dest":"${S_DEST}"},
-  "receiver": {"name":"${R_NAME}","ip":"${R_IP}","dest":"${R_DEST}"}
-}
-out = os.path.join("${RESULTS_DIR}", "metadata.json")
-with open(out, "w") as f:
-    json.dump(meta, f, indent=2)
-print(f"[run] wrote {out}")
+  "notes": $(python3 - <<PY
+import json
+print(json.dumps("${NOTES}"))
 PY
+),
+  "sender": {
+    "name": "${S_NAME}",
+    "ip": "${S_IP}",
+    "dest": "${S_DEST}"
+  },
+  "receiver": {
+    "name": "${R_NAME}",
+    "ip": "${R_IP}",
+    "dest": "${R_DEST}"
+  }
+}
+JSON
 
 # -------- 1) push latest files everywhere --------
 echo "[run] pushing repo content to devices..."
@@ -125,13 +206,15 @@ if [[ "${MODE}" == "qos" ]]; then
     echo "  - ${D_NAME} ${D_USER}@${D_IP}"
     ssh "${SSH_OPTS[@]}" "${D_USER}@${D_IP}" \
       "python3 '${D_DEST}/apply.py' '${D_DEST}/policy.json'"
+      sleep 1
   done < <(get_devices_by_tag dist)
 else
-  echo "[run] clearing QoS on dist routers (baseline mode)..."
+  echo "[run] applying baseline shaping on dist routers (HTB+fq_codel)..."
   while read -r D_NAME D_USER D_IP D_DEST D_PUSH; do
     echo "  - ${D_NAME} ${D_USER}@${D_IP}"
     ssh "${SSH_OPTS[@]}" "${D_USER}@${D_IP}" \
-      "python3 '${D_DEST}/baseline.py' --iface eth2"
+      "python3 '${D_DEST}/baseline_htb.py' --iface eth2 --link-mbit ${LINK_MBIT}"
+      sleep 1
   done < <(get_devices_by_tag dist)
 fi
 
@@ -178,7 +261,7 @@ if [[ ! -f "${RUNS_CSV}" ]]; then
 fi
 
 NOTES_ESC="${NOTES//\"/\"\"}"
-echo "${RUN_ID},${TS},${MODE},${GIT_COMMIT},${GIT_DIRTY},${SCENARIO_REL},\"${NOTES_ESC}\"" >> "${RUNS_CSV}"
+echo "${RUN_ID},${TS_ISO},${MODE},${GIT_COMMIT},${GIT_DIRTY},${SCENARIO_REL},\"${NOTES_ESC}\"" >> "${RUNS_CSV}"
 echo "[run] appended ${RUNS_CSV}"
 
 echo "[run] done ✅"
