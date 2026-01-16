@@ -1,6 +1,19 @@
-results/
-traffic/logs/
-**/__pycache__/
-**/*.pyc
+# Outputs
+results/*
+!results/.gitkeep
+runs/
+!runs/.gitkeep
 *.log
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# Editor / OS
 .DS_Store
+*.swp
+
+
+
