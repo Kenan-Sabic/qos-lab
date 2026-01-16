@@ -10,7 +10,7 @@ from profiles import PROFILES
 
 HDR_FMT = "!IIQ"  # flow_id (u32), seq (u32), send_ts_ns (u64)
 HDR_LEN = struct.calcsize(HDR_FMT)
-L3_OVERHEAD_BYTES = 2
+L3_OVERHEAD_BYTES = 28
 
 class FlowStats:
     def __init__(self, flow_id: int, klass: str):
