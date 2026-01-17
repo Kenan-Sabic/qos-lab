@@ -7,14 +7,50 @@ import struct
 import threading
 import time
 from dataclasses import dataclass
-from typing import Optional, List, Dict, Any, Tuple
+from typing import Optional, List, Dict, Any, Tuple, Callable
+
 
 from profiles import PROFILES, dscp_to_tos
 
 HDR_FMT = "!IIQ"
 HDR_LEN = struct.calcsize(HDR_FMT)
 L3_OVERHEAD_BYTES = 28  # IPv4+UDP approx
+RateFn = Callable[[float], float]  # t_rel_s -> pps
 
+@dataclass
+class BurstSpec:
+    every_s: float
+    for_s: float
+    multiplier: float
+
+def parse_burst(obj: Any) -> Optional[BurstSpec]:
+    if not obj:
+        return None
+    # accept ms or s variants to be nice
+    if "every_ms" in obj or "for_ms" in obj:
+        every_s = float(obj.get("every_ms", 0.0)) / 1000.0
+        for_s = float(obj.get("for_ms", 0.0)) / 1000.0
+    else:
+        every_s = float(obj.get("every_s", 0.0))
+        for_s = float(obj.get("for_s", 0.0))
+
+    mult = float(obj.get("multiplier", 1.0))
+    if every_s <= 0 or for_s <= 0 or mult <= 0:
+        return None
+    if for_s >= every_s:
+    return None
+    return BurstSpec(every_s=every_s, for_s=for_s, multiplier=mult)
+
+def burst_wrap(base: RateFn, burst: BurstSpec) -> RateFn:
+    def f(t: float) -> float:
+        pps = base(t)
+        if pps <= 0:
+            return 0.0
+        phase = t % burst.every_s
+        if phase < burst.for_s:
+            return pps * burst.multiplier
+        return pps
+    return f
 
 @dataclass
 class RateStep:
@@ -36,6 +72,8 @@ class FlowConfig:
     vbr: bool = False
     pps: Optional[float] = None
     rate_steps: Optional[List[RateStep]] = None
+    burst: Optional["BurstSpec"] = None
+
 
 
 def make_payload(flow_id: int, seq: int, payload_size: int) -> bytes:
@@ -81,26 +119,27 @@ def flow_sender(cfg: FlowConfig, out_path: str, stats_interval: float = 0.0):
 
     start_mono = time.monotonic()
     end_mono = start_mono + cfg.duration_s
-    next_send = time.monotonic()
+    next_send = start_mono  # start aligned to start_mono
 
     seq = 0
     sent_pkts = 0
     sent_bytes_est = 0
 
-    last_stats_t = time.monotonic()
+    last_stats_t = start_mono
     last_stats_pkts = 0
     last_stats_bytes = 0
+
+    # Compile rate function ONCE per flow
+    base_rate_fn = compile_rate_fn(cfg)
+    rate_fn = burst_wrap(base_rate_fn, cfg.burst) if cfg.burst is not None else base_rate_fn
 
     while True:
         now = time.monotonic()
         if now >= end_mono:
             break
 
-        if cfg.rate_steps is not None:
-            t_rel = now - start_mono
-            pps_now = current_pps_from_steps(cfg.rate_steps, t_rel, cfg.payload_size)
-        else:
-            pps_now = cfg.pps or 0.0
+        t_rel = now - start_mono
+        pps_now = rate_fn(t_rel)
 
         if pps_now <= 0.0:
             time.sleep(0.01)
@@ -108,13 +147,16 @@ def flow_sender(cfg: FlowConfig, out_path: str, stats_interval: float = 0.0):
 
         interval = 1.0 / pps_now
 
+        # Wait until scheduled send time
         if now < next_send:
             time.sleep(min(0.001, next_send - now))
             continue
 
+        # Compute effective interval (vbr/jitter)
         eff_interval = interval
         if cfg.vbr and interval > 0:
-            eff_interval = interval * random.uniform(0.8, 1.2)
+            eff_interval *= random.uniform(0.8, 1.2)
+
         if cfg.jitter_s > 0:
             eff_interval += random.uniform(-cfg.jitter_s, cfg.jitter_s)
             if eff_interval < 0.0:
@@ -126,6 +168,10 @@ def flow_sender(cfg: FlowConfig, out_path: str, stats_interval: float = 0.0):
         sent_pkts += 1
         sent_bytes_est += len(payload) + L3_OVERHEAD_BYTES
         seq += 1
+
+        # Prevent runaway "catch up" bursts if we fell behind
+        if next_send < now:
+            next_send = now
         next_send += eff_interval
 
         # ---- periodic stats ----
@@ -143,7 +189,7 @@ def flow_sender(cfg: FlowConfig, out_path: str, stats_interval: float = 0.0):
                 "flow_id": cfg.flow_id,
                 "class": cfg.klass,
                 "send_pps_est": round(pps, 2),
-                "send_bps_est": round(bps, 2)
+                "send_bps_est": round(bps, 2),
             })
 
             last_stats_t = now
@@ -158,14 +204,27 @@ def flow_sender(cfg: FlowConfig, out_path: str, stats_interval: float = 0.0):
         "flow_id": cfg.flow_id,
         "class": cfg.klass,
         "sent_pkts": sent_pkts,
-        "sent_bytes_est": sent_bytes_est
+        "sent_bytes_est": sent_bytes_est,
     })
+
 
 
 
 def parse_scenario(path: str) -> Dict[str, Any]:
     with open(path, "r") as f:
         return json.load(f)
+
+def burst_multiplier(flow: dict, t_flow_s: float) -> float:
+    b = flow.get("burst")
+    if not b:
+        return 1.0
+    every = float(b.get("every_ms", 0)) / 1000.0
+    dur = float(b.get("for_ms", 0)) / 1000.0
+    mult = float(b.get("multiplier", 1.0))
+    if every <= 0 or dur <= 0 or mult <= 0:
+        return 1.0
+    phase = t_flow_s % every
+    return mult if phase < dur else 1.0
 
 
 
@@ -191,8 +250,10 @@ def build_flow_configs(scenario: Dict[str, Any]) -> Tuple[str, List[FlowConfig]]
         jitter_s = float(blk.get("jitter_s", 0.0))
         vbr = bool(blk.get("vbr", False))
 
-        rate_steps = None
-        pps_val = None
+        burst = parse_burst(blk.get("burst"))
+
+        rate_steps: Optional[List[RateStep]] = None
+        pps_val: Optional[float] = None
 
         if "rate_schedule" in blk:
             rate_steps = parse_rate_schedule(blk["rate_schedule"])
@@ -210,22 +271,42 @@ def build_flow_configs(scenario: Dict[str, Any]) -> Tuple[str, List[FlowConfig]]
                 raise SystemExit(f"Flow missing rate definition: {blk}")
 
         for _ in range(count):
-            flows_cfg.append(FlowConfig(
-                flow_id=flow_id,
-                klass=klass,
-                dst_ip=dst_ip,
-                dport=dport,
-                payload_size=payload_size,
-                duration_s=duration_s,
-                start_offset_s=start_offset_s,
-                jitter_s=jitter_s,
-                vbr=vbr,
-                pps=pps_val,
-                rate_steps=rate_steps,
-            ))
+            flows_cfg.append(
+                FlowConfig(
+                    flow_id=flow_id,
+                    klass=klass,
+                    dst_ip=dst_ip,
+                    dport=dport,
+                    payload_size=payload_size,
+                    duration_s=duration_s,
+                    start_offset_s=start_offset_s,
+                    jitter_s=jitter_s,
+                    vbr=vbr,
+                    pps=pps_val,
+                    rate_steps=rate_steps,
+                    burst=burst,
+                )
+            )
             flow_id += 1
 
     return dst_ip, flows_cfg
+
+def compile_rate_fn(cfg: FlowConfig) -> RateFn:
+    """
+    Returns a function f(t_rel_s)->pps for this flow.
+    Uses cfg.rate_steps if present, else cfg.pps.
+    """
+    if cfg.rate_steps is not None:
+        steps = cfg.rate_steps
+        payload_size = cfg.payload_size
+
+        def f(t: float) -> float:
+            return current_pps_from_steps(steps, t, payload_size)
+
+        return f
+
+    pps = float(cfg.pps or 0.0)
+    return lambda _t: pps
 
 
 def main():

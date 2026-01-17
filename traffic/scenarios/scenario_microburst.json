@@ -1,0 +1,19 @@
+{
+  "seed": 12345,
+  "dst_ip": "10.10.2.100",
+  "duration_s": 60,
+  "flow_id_start": 1,
+  "flows": [
+    { "class": "voip",  "count": 1, "rate_bps": 96000,      "payload_size": 160,  "start_offset_s": 0,  "duration_s": 30 },
+    { "class": "video", "count": 1, "rate_bps": 2000000,    "payload_size": 1200, "start_offset_s": 5,  "duration_s": 35, "vbr": true },
+    {
+      "class": "bulk",
+      "count": 1,
+      "rate_bps": 100000000,
+      "payload_size": 1400,
+      "start_offset_s": 10,
+      "duration_s": 30,
+      "burst": { "every_ms": 500, "for_ms": 50, "multiplier": 6.0 }
+    }
+  ]
+}
