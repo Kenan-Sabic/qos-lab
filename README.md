@@ -153,6 +153,8 @@ Outputs:
 
 ## Traffic Scenarios
 
+See docs/TRAFFIC_MODEL.md for details on traffic generation and protocol design.
+
 Scenarios live in:
 ```
 traffic/scenarios/*.json

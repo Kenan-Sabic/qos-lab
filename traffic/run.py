@@ -7,7 +7,7 @@ import struct
 import threading
 import time
 from dataclasses import dataclass
-from typing import Optional, List, Dict, Any, Tuple, Callable
+from typing import Optional, List, Dict, Any, Tuple, Callable, Literal
 
 
 from profiles import PROFILES, dscp_to_tos
@@ -16,6 +16,7 @@ HDR_FMT = "!IIQ"
 HDR_LEN = struct.calcsize(HDR_FMT)
 L3_OVERHEAD_BYTES = 28  # IPv4+UDP approx
 RateFn = Callable[[float], float]  # t_rel_s -> pps
+CatchupMode = Literal["none", "bounded"]
 
 @dataclass
 class BurstSpec:
@@ -26,6 +27,7 @@ class BurstSpec:
 def parse_burst(obj: Any) -> Optional[BurstSpec]:
     if not obj:
         return None
+
     # accept ms or s variants to be nice
     if "every_ms" in obj or "for_ms" in obj:
         every_s = float(obj.get("every_ms", 0.0)) / 1000.0
@@ -38,8 +40,10 @@ def parse_burst(obj: Any) -> Optional[BurstSpec]:
     if every_s <= 0 or for_s <= 0 or mult <= 0:
         return None
     if for_s >= every_s:
-    return None
+        return None
+
     return BurstSpec(every_s=every_s, for_s=for_s, multiplier=mult)
+
 
 def burst_wrap(base: RateFn, burst: BurstSpec) -> RateFn:
     def f(t: float) -> float:
@@ -73,6 +77,10 @@ class FlowConfig:
     pps: Optional[float] = None
     rate_steps: Optional[List[RateStep]] = None
     burst: Optional["BurstSpec"] = None
+    #catchup mode
+    catchup: CatchupMode = "bounded"
+    max_catchup_ms: float = 10.0      # if we're behind > this, resync schedule to now
+    max_burst_pkts: int = 200         # safety cap: max packets sent in one loop iteration
 
 
 
@@ -119,7 +127,7 @@ def flow_sender(cfg: FlowConfig, out_path: str, stats_interval: float = 0.0):
 
     start_mono = time.monotonic()
     end_mono = start_mono + cfg.duration_s
-    next_send = start_mono  # start aligned to start_mono
+    next_send = start_mono
 
     seq = 0
     sent_pkts = 0
@@ -129,50 +137,87 @@ def flow_sender(cfg: FlowConfig, out_path: str, stats_interval: float = 0.0):
     last_stats_pkts = 0
     last_stats_bytes = 0
 
-    # Compile rate function ONCE per flow
     base_rate_fn = compile_rate_fn(cfg)
     rate_fn = burst_wrap(base_rate_fn, cfg.burst) if cfg.burst is not None else base_rate_fn
+
+    max_catchup_s = max(0.0, cfg.max_catchup_ms / 1000.0)
+    max_burst_pkts_cfg = max(1, int(cfg.max_burst_pkts))
+
+    def send_one(now_wall: float):
+        nonlocal seq, sent_pkts, sent_bytes_est
+        payload = make_payload(cfg.flow_id, seq, cfg.payload_size)
+        s.sendto(payload, dst)
+        sent_pkts += 1
+        sent_bytes_est += len(payload) + L3_OVERHEAD_BYTES
+        seq += 1
 
     while True:
         now = time.monotonic()
         if now >= end_mono:
             break
 
-        t_rel = now - start_mono
-        pps_now = rate_fn(t_rel)
-
-        if pps_now <= 0.0:
-            time.sleep(0.01)
-            continue
-
-        interval = 1.0 / pps_now
-
-        # Wait until scheduled send time
+        # wait until scheduled time
         if now < next_send:
             time.sleep(min(0.001, next_send - now))
             continue
 
-        # Compute effective interval (vbr/jitter)
-        eff_interval = interval
-        if cfg.vbr and interval > 0:
-            eff_interval *= random.uniform(0.8, 1.2)
-
-        if cfg.jitter_s > 0:
-            eff_interval += random.uniform(-cfg.jitter_s, cfg.jitter_s)
-            if eff_interval < 0.0:
-                eff_interval = 0.0
-
-        payload = make_payload(cfg.flow_id, seq, cfg.payload_size)
-        s.sendto(payload, dst)
-
-        sent_pkts += 1
-        sent_bytes_est += len(payload) + L3_OVERHEAD_BYTES
-        seq += 1
-
-        # Prevent runaway "catch up" bursts if we fell behind
-        if next_send < now:
+        # too far behind? resync (bounded catch-up behavior)
+        behind = now - next_send
+        if cfg.catchup == "none":
+            # original behavior: drop backlog
             next_send = now
-        next_send += eff_interval
+        elif behind > max_catchup_s:
+            # we fell behind too far: reset schedule, don't try to catch up
+            next_send = now
+
+        # dynamic cap: how many pkts could accumulate over max_catchup window
+        dyn_cap = int(pps_now * max_catchup_s) + 5
+        burst_cap = max(1, min(max_burst_pkts_cfg, dyn_cap))
+
+        if sent_this_loop >= burst_cap:
+            next_send = now2
+            break
+
+        # send loop (bounded catch-up)
+        sent_this_loop = 0
+        while True:
+            now2 = time.monotonic()
+            if now2 >= end_mono:
+                break
+            if now2 < next_send:
+                break
+            if sent_this_loop >= max_burst_pkts:
+                # safety cap: avoid runaway if rate_fn gets insane
+                next_send = now2
+                break
+
+            t_rel = now2 - start_mono
+            pps_now = rate_fn(t_rel)
+            if pps_now <= 0.0:
+                # no sending right now; push schedule slightly forward
+                next_send = now2 + 0.01
+                break
+
+            interval = 1.0 / pps_now
+
+            # apply VBR/jitter to interval
+            eff_interval = interval
+            if cfg.vbr and interval > 0:
+                eff_interval *= random.uniform(0.8, 1.2)
+            if cfg.jitter_s > 0:
+                eff_interval += random.uniform(-cfg.jitter_s, cfg.jitter_s)
+                if eff_interval < 0.0:
+                    eff_interval = 0.0
+
+            send_one(time.time())
+            sent_this_loop += 1
+
+            # advance schedule
+            next_send += eff_interval
+
+            if cfg.catchup == "none":
+                # never send more than 1 per outer loop
+                break
 
         # ---- periodic stats ----
         if stats_interval > 0 and (now - last_stats_t) >= stats_interval:
@@ -210,22 +255,10 @@ def flow_sender(cfg: FlowConfig, out_path: str, stats_interval: float = 0.0):
 
 
 
+
 def parse_scenario(path: str) -> Dict[str, Any]:
     with open(path, "r") as f:
         return json.load(f)
-
-def burst_multiplier(flow: dict, t_flow_s: float) -> float:
-    b = flow.get("burst")
-    if not b:
-        return 1.0
-    every = float(b.get("every_ms", 0)) / 1000.0
-    dur = float(b.get("for_ms", 0)) / 1000.0
-    mult = float(b.get("multiplier", 1.0))
-    if every <= 0 or dur <= 0 or mult <= 0:
-        return 1.0
-    phase = t_flow_s % every
-    return mult if phase < dur else 1.0
-
 
 
 def build_flow_configs(scenario: Dict[str, Any]) -> Tuple[str, List[FlowConfig]]:
@@ -239,6 +272,14 @@ def build_flow_configs(scenario: Dict[str, Any]) -> Tuple[str, List[FlowConfig]]
         klass = blk["class"]
         if klass not in PROFILES:
             raise SystemExit(f"Unknown class '{klass}'. Known: {list(PROFILES)}")
+
+        catchup = str(blk.get("catchup", "bounded"))
+        if catchup not in ("none", "bounded"):
+            raise SystemExit(f"Invalid catchup={catchup} (use none|bounded)")
+
+        max_catchup_ms = float(blk.get("max_catchup_ms", 10.0))
+        max_burst_pkts = int(blk.get("max_burst_pkts", 200))
+
 
         prof = PROFILES[klass]
         count = int(blk.get("count", 1))
@@ -285,6 +326,9 @@ def build_flow_configs(scenario: Dict[str, Any]) -> Tuple[str, List[FlowConfig]]
                     pps=pps_val,
                     rate_steps=rate_steps,
                     burst=burst,
+                    catchup=catchup,
+                    max_catchup_ms=max_catchup_ms,
+                    max_burst_pkts=max_burst_pkts,
                 )
             )
             flow_id += 1

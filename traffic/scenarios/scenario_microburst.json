@@ -13,7 +13,11 @@
       "payload_size": 1400,
       "start_offset_s": 10,
       "duration_s": 30,
-      "burst": { "every_ms": 500, "for_ms": 50, "multiplier": 6.0 }
+      "burst": { "every_ms": 500, "for_ms": 50, "multiplier": 6.0 },
+      "catchup": "bounded",
+      "max_catchup_ms": 10,
+      "max_burst_pkts": 200
     }
+
   ]
 }
