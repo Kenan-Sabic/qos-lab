@@ -1,0 +1,141 @@
+# controller/app.py
+import os
+import signal
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+from controller.config import ControllerConfig
+from controller.logging import ControllerLogger
+from controller.ssh import SshConfig, SshTarget
+from controller.ingest_receiver_ssh import ReceiverLogPollerSSH
+from controller.ingest_tc_ssh import TcStatsPollerSSH
+from controller.state import EwmaState
+
+
+def _agg_receiver_records(records: List[Dict[str, Any]]) -> Dict[str, Dict[str, float]]:
+    """
+    Aggregate latest periodic/final records by class using the most recent record seen.
+    For Phase A validation, this simple approach is enough.
+    """
+    latest_by_class: Dict[str, Dict[str, Any]] = {}
+    for r in records:
+        rtype = r.get("type")
+        if rtype not in ("periodic", "final"):
+            continue
+        cls = r.get("class")
+        if not cls:
+            continue
+        ts = float(r.get("ts", 0.0))
+        prev = latest_by_class.get(cls)
+        if prev is None or ts >= float(prev.get("ts", 0.0)):
+            latest_by_class[cls] = r
+
+    out: Dict[str, Dict[str, float]] = {}
+    for cls, r in latest_by_class.items():
+        out[str(cls)] = {
+            "throughput_bps": float(r.get("wire_bps_est", r.get("payload_bps", 0.0)) or 0.0),
+            "loss_pct": float(r.get("loss_pct_est", 0.0) or 0.0),
+            "owd_p95_ms": float(r.get("owd_p95_ms", 0.0) or 0.0),
+            "owd_avg_ms": float(r.get("owd_avg_ms", 0.0) or 0.0),
+        }
+    return out
+
+
+class _StopFlag:
+    def __init__(self):
+        self.stop = False
+        self.signal_name: Optional[str] = None
+
+    def handler(self, signum, _frame):
+        self.stop = True
+        self.signal_name = signal.Signals(signum).name
+
+
+@dataclass
+class ControllerApp:
+    cfg: ControllerConfig
+
+    def run(self) -> int:
+        assert self.cfg.bottleneck_device is not None
+        assert self.cfg.receiver_device is not None
+        assert self.cfg.iface is not None
+
+        ssh_cfg = SshConfig(
+            key_path=self.cfg.ssh_key_path,
+            args=self.cfg.ssh_args or [],
+        )
+
+        bottleneck = SshTarget(user=self.cfg.bottleneck_device.user, ip=self.cfg.bottleneck_device.ip)
+        receiver = SshTarget(user=self.cfg.receiver_device.user, ip=self.cfg.receiver_device.ip)
+
+        # Receiver remote path: receiver writes ./logs/receiver.jsonl under its dest dir in your runner
+        rx_remote = f"{self.cfg.receiver_device.dest}/logs/receiver.jsonl"
+
+        rx_poller = ReceiverLogPollerSSH(
+            target=receiver,
+            ssh_cfg=ssh_cfg,
+            remote_log_path=rx_remote,
+        )
+
+        tc_poller = TcStatsPollerSSH(
+            target=bottleneck,
+            ssh_cfg=ssh_cfg,
+            router_dest_dir=self.cfg.bottleneck_device.dest,
+            iface=self.cfg.iface,
+        )
+
+        log_path = str(Path(self.cfg.results_dir) / self.cfg.controller_log_name)
+        logger = ControllerLogger(path=log_path)
+
+        ewma_state = EwmaState(alpha=self.cfg.ewma_alpha)
+
+        stop = _StopFlag()
+        signal.signal(signal.SIGINT, stop.handler)
+        signal.signal(signal.SIGTERM, stop.handler)
+
+        logger.log_start(self.cfg.run_id, {
+            "bottleneck": {"name": self.cfg.bottleneck_device.name, "ip": self.cfg.bottleneck_device.ip, "iface": self.cfg.iface},
+            "receiver": {"name": self.cfg.receiver_device.name, "ip": self.cfg.receiver_device.ip, "log": rx_remote},
+            "timing": {"poll_interval_s": self.cfg.poll_interval_s, "control_interval_s": self.cfg.control_interval_s},
+            "link_mbit": self.cfg.link_mbit,
+        })
+
+        t0 = time.monotonic()
+        last_tc_poll = 0.0
+
+        try:
+            while True:
+                if stop.stop:
+                    logger.log_stop(f"signal:{stop.signal_name}")
+                    break
+
+                if self.cfg.stop_file and os.path.exists(self.cfg.stop_file):
+                    logger.log_stop(f"stop_file:{self.cfg.stop_file}")
+                    break
+
+                # 1) poll receiver new JSONL records
+                rx_new = rx_poller.poll(timeout_s=10.0)
+                rx_agg = _agg_receiver_records(rx_new)
+                ewma = ewma_state.update_from_receiver_agg(rx_agg) if rx_agg else {}
+
+                # 2) poll tc (on same cadence for now; later you can do control_interval cadence)
+                tc_raw, tc_delta = tc_poller.poll(timeout_s=10.0)
+
+                # 3) log tick
+                logger.log_tick({
+                    "t_rel_s": round(time.monotonic() - t0, 3),
+                    "rx_new_n": len(rx_new),
+                    "rx_agg": rx_agg,
+                    "ewma": ewma,
+                    "tc_delta": tc_delta,
+                })
+
+                time.sleep(max(0.05, float(self.cfg.poll_interval_s)))
+
+        except Exception as e:
+            logger.log_stop(f"exception:{type(e).__name__}:{e}")
+            return 2
+
+        return 0

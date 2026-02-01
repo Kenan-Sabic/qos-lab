@@ -88,6 +88,7 @@ def make_payload(flow_id: int, seq: int, payload_size: int) -> bytes:
     send_ts_ns = time.time_ns()
     header = struct.pack(HDR_FMT, flow_id, seq, send_ts_ns)
     pad_len = max(0, payload_size - len(header))
+
     return header + (b"\xaa" * pad_len)
 
 
@@ -99,6 +100,9 @@ def pps_from_rate(rate_bps: float, payload_size: int) -> float:
 def parse_rate_schedule(obj: Any) -> List[RateStep]:
     steps = [RateStep(float(s["start_s"]), float(s["end_s"]), float(s["rate_bps"])) for s in obj]
     steps.sort(key=lambda s: s.start_s)
+    for st in steps:
+        if st.end_s <= st.start_s or st.rate_bps < 0:
+            raise SystemExit(f"Invalid rate_schedule step: {st}")
     return steps
 
 
@@ -141,9 +145,9 @@ def flow_sender(cfg: FlowConfig, out_path: str, stats_interval: float = 0.0):
     rate_fn = burst_wrap(base_rate_fn, cfg.burst) if cfg.burst is not None else base_rate_fn
 
     max_catchup_s = max(0.0, cfg.max_catchup_ms / 1000.0)
-    max_burst_pkts_cfg = max(1, int(cfg.max_burst_pkts))
+    max_burst_pkts = max(1, int(cfg.max_burst_pkts))
 
-    def send_one(now_wall: float):
+    def send_one():
         nonlocal seq, sent_pkts, sent_bytes_est
         payload = make_payload(cfg.flow_id, seq, cfg.payload_size)
         s.sendto(payload, dst)
@@ -151,34 +155,33 @@ def flow_sender(cfg: FlowConfig, out_path: str, stats_interval: float = 0.0):
         sent_bytes_est += len(payload) + L3_OVERHEAD_BYTES
         seq += 1
 
+    MIN_INTERVAL_S = 1e-4  # consider 1e-4 if CPU gets hot
+
     while True:
         now = time.monotonic()
         if now >= end_mono:
             break
 
-        # wait until scheduled time
         if now < next_send:
             time.sleep(min(0.001, next_send - now))
             continue
 
-        # too far behind? resync (bounded catch-up behavior)
+        # too far behind? resync schedule
         behind = now - next_send
         if cfg.catchup == "none":
-            # original behavior: drop backlog
             next_send = now
         elif behind > max_catchup_s:
-            # we fell behind too far: reset schedule, don't try to catch up
             next_send = now
 
-        # dynamic cap: how many pkts could accumulate over max_catchup window
-        dyn_cap = int(pps_now * max_catchup_s) + 5
-        burst_cap = max(1, min(max_burst_pkts_cfg, dyn_cap))
+        # per-outer-iteration burst cap (no pps_now dependency)
+        if cfg.catchup == "none":
+            burst_cap = 1
+        elif cfg.rate_steps is None and cfg.pps is not None and max_catchup_s > 0:
+            dyn_cap = int(float(cfg.pps) * max_catchup_s) + 5
+            burst_cap = max(1, min(max_burst_pkts, dyn_cap))
+        else:
+            burst_cap = max_burst_pkts
 
-        if sent_this_loop >= burst_cap:
-            next_send = now2
-            break
-
-        # send loop (bounded catch-up)
         sent_this_loop = 0
         while True:
             now2 = time.monotonic()
@@ -186,40 +189,34 @@ def flow_sender(cfg: FlowConfig, out_path: str, stats_interval: float = 0.0):
                 break
             if now2 < next_send:
                 break
-            if sent_this_loop >= max_burst_pkts:
-                # safety cap: avoid runaway if rate_fn gets insane
+            if sent_this_loop >= burst_cap:
                 next_send = now2
                 break
 
             t_rel = now2 - start_mono
             pps_now = rate_fn(t_rel)
             if pps_now <= 0.0:
-                # no sending right now; push schedule slightly forward
                 next_send = now2 + 0.01
                 break
 
             interval = 1.0 / pps_now
 
-            # apply VBR/jitter to interval
             eff_interval = interval
             if cfg.vbr and interval > 0:
                 eff_interval *= random.uniform(0.8, 1.2)
             if cfg.jitter_s > 0:
                 eff_interval += random.uniform(-cfg.jitter_s, cfg.jitter_s)
-                if eff_interval < 0.0:
-                    eff_interval = 0.0
 
-            send_one(time.time())
+            if eff_interval < MIN_INTERVAL_S:
+                eff_interval = MIN_INTERVAL_S
+
+            send_one()
             sent_this_loop += 1
-
-            # advance schedule
             next_send += eff_interval
 
             if cfg.catchup == "none":
-                # never send more than 1 per outer loop
                 break
 
-        # ---- periodic stats ----
         if stats_interval > 0 and (now - last_stats_t) >= stats_interval:
             dt = now - last_stats_t
             dp = sent_pkts - last_stats_pkts
@@ -251,7 +248,6 @@ def flow_sender(cfg: FlowConfig, out_path: str, stats_interval: float = 0.0):
         "sent_pkts": sent_pkts,
         "sent_bytes_est": sent_bytes_est,
     })
-
 
 
 

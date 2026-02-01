@@ -1,0 +1,2166 @@
+==============================
+QoS Lab – LLM Context Bundle
+==============================
+
+Project root: /home/necromancer/Documents/qos-lab
+Generated: 2026-01-29T18:12:33+01:00
+
+Instructions:
+This is project context for an assistant. Do not rewrite entire project.
+Focus only on requested files or changes.
+
+------------------------------
+DOCUMENTATION
+------------------------------
+
+### FILE: docs/LLM_START_HERE.md
+```
+    Project Summary
+    
+    This repository is a research-oriented QoS experiment harness for a GNS3-based network lab.
+    It supports repeatable experiments comparing baseline shaping vs QoS policies, structured data collection, and offline analysis.
+    
+    The long-term goal is to evolve this system into a closed-loop adaptive QoS controller that:
+    
+    forecasts traffic demand,
+    
+    generates tc policies dynamically,
+    
+    and evaluates performance under irregular and bursty traffic patterns.
+    
+    This is both an implementation platform and a research testbed.
+    
+    Lab Topology (current)
+    
+    Management network: 192.168.200.0/24
+    
+    Devices:
+    
+    dist1, dist2 → Linux routers (tc shaping on eth2)
+    
+    core1 -> core router between dist1 and dist2, just does forwarding
+    
+    host1 → traffic sender
+    
+    host2 → traffic receiver
+    
+    Traffic bottleneck interface: eth2 on routers
+    Traffic is UDP-based with DSCP marking and HTB + fq_codel scheduling.
+    
+    Key Directories
+    deploy/     → automation (run_experiment.sh, push scripts)
+    traffic/    → sender & receiver (UDP traffic generator)
+    qos/        → tc policy application (apply.py, baseline_htb.py, policy.json)
+    analysis/   → result parsing & comparison tools
+    inventory/  → device definitions
+    docs/       → project documentation
+    results/    → experiment outputs (gitignored)
+    runs/       → run index (CSV)
+    tools/      → context & helper scripts
+    
+    How to Run an Experiment
+    
+    Baseline:
+    
+    MODE=baseline bash deploy/run_experiment.sh traffic/scenarios/scenario2.json
+    
+    Run naming is automatic:
+    
+    YYYYMMDD_HHMMSS__mode__scenario__linkRATE__gitcommit__label
+    
+    Each run produces:
+    
+    results/<run_id>/
+    ├── metadata.json
+    ├── scenario.json
+    ├── dist*_qos_eth2.json
+    ├── host1_logs/sender.jsonl
+    └── host2_logs/receiver.jsonl
+    
+    
+    Traffic Model
+    
+    Protocol: UDP
+    
+    Custom packet format with timestamp + sequence number
+    
+    Classes: voip, video, be, bulk
+    
+    Scenario-driven via JSON:
+    
+    constant rate
+    
+    rate schedules
+    
+    microbursts
+    
+    jitter and VBR
+    
+    bounded catch-up mode
+    
+    Rationale for UDP:
+    
+    deterministic load generation
+    
+    avoids TCP congestion control masking QoS behavior
+    
+    supports precise one-way delay measurement
+    
+    Analysis Tools
+    
+    Per-run summary:
+    
+    python3 analysis/analyze_run.py results/<run_id>/
+    
+    Compare runs:
+    
+    python3 analysis/compare_runs.py results/<baseline_run>/ results/<qos_run>/
+    
+    Metrics:
+    
+    throughput (payload + wire estimate)
+    
+    loss %
+    
+    jitter
+    
+    one-way delay (NTP-synchronized)
+    
+    per-class aggregation
+    
+    CSV export supported.
+    
+    Source of Truth Files
+    
+    inventory/devices.json → devices
+    
+    qos/policy.json → QoS policy
+    
+    deploy/run_experiment.sh → orchestration
+    
+    traffic/run.py & receiver.py → data plane
+    
+    analysis/*.py → metrics
+    
+    docs/*.md → conceptual design
+    
+    Research Direction (Controller)
+    
+    Planned controller will:
+    
+    ingest time-series metrics
+    
+    forecast per-class demand (ARIMA, EWMA, LSTM, regression, heuristics)
+    
+    optimize class bandwidth allocation (constraints: link_mbit, priorities)
+    
+    generate tc policy dynamically
+    
+    validate improvement vs static policy
+    
+    Key research questions:
+    
+    Can forecasting reduce loss and jitter under bursts?
+    
+    Which model performs best under irregular traffic?
+    
+    How fast can adaptation occur without instability?
+    
+    Rules for LLM Assistance
+    
+    When helping with this project:
+    
+    Prefer small, explicit diffs
+    
+    Do not refactor unrelated files
+    
+    Do not introduce agentic automation
+    
+    Keep scripts readable and reproducible
+    
+    Assume Linux + Python 3.10+
+    
+    Avoid external dependencies unless justified
+    
+    Treat this as a research system, not just an app
+```
+
+### FILE: docs/PROJECT_OVERVIEW.md
+```
+    # Project Overview
+    
+    This project implements a reproducible experimental platform for studying Quality of Service (QoS) mechanisms and adaptive traffic control in a virtual network laboratory.
+    
+    Unlike static QoS demonstrations, this system supports:
+    - repeatable traffic scenarios
+    - structured data collection
+    - automated deployment
+    - comparative analysis
+    - preparation for closed-loop control
+    
+    The long-term research objective is to investigate whether predictive algorithms can improve QoS guarantees under dynamic and bursty traffic conditions.
+    Traffic is generated using a configurable UDP-based flow model (see TRAFFIC_MODEL.md).
+    
+    
+    ---
+    
+    ## Motivation
+    
+    Traditional QoS policies are manually configured and static.
+    Real networks experience:
+    - unpredictable traffic patterns
+    - microbursts
+    - competing flows
+    - temporal correlations
+    
+    This project aims to answer:
+    - Can congestion be predicted before it happens?
+    - Can policies be adjusted automatically?
+    - Which algorithms perform best under realistic traffic?
+    
+    ---
+    
+    ## Scientific Contribution
+    
+    This work provides:
+    1. A controlled experimental platform
+    2. A dataset of reproducible traffic experiments
+    3. A framework for testing forecasting algorithms
+    4. Quantitative evaluation of adaptive QoS
+    
+    The novelty lies in integrating:
+    - traffic generation
+    - system control
+    - measurement
+    - prediction
+    into one unified experimental loop.
+    
+    ---
+    
+    ## Thesis Focus
+    
+    Core research questions:
+    - How does static QoS compare to adaptive QoS?
+    - Can future congestion be inferred from recent history?
+    - What is the tradeoff between stability and responsiveness?
+    - Which classes benefit most from adaptation?
+    
+    ---
+    
+    ## Expected Outcomes
+    
+    - A library of scenarios
+    - Multiple controller strategies
+    - Comparative metrics
+    - Graphs and tables for thesis
+    - Reproducible methodology
+```
+
+### FILE: docs/ROADMAP.md
+```
+    # Roadmap
+    
+    This project evolves from a static QoS experiment harness into a research platform
+    for adaptive and predictive traffic control in a controlled lab environment.
+    
+    The roadmap is structured in research-driven phases.
+    
+    ---
+    
+    ## Phase 1: Baseline QoS Evaluation (Completed)
+    
+    Goals:
+    - Build reproducible experiment harness
+    - Compare baseline shaping vs QoS policies
+    - Collect structured metrics
+    
+    Implemented:
+    - Scenario-driven traffic generation
+    - Automated deployment and log collection
+    - Per-class metrics (throughput, loss, jitter, one-way delay)
+    - Analysis and comparison scripts
+    
+    Outcome:
+    - Stable experimental platform
+    - Verified correctness of traffic classification and shaping
+    
+    ---
+    
+    ## Phase 2: Complex Traffic Scenarios (In Progress)
+    
+    Goals:
+    - Model realistic and irregular traffic patterns
+    - Stress QoS mechanisms under dynamic load
+    
+    Planned features:
+    - Microbursts
+    - Rate schedules
+    - Variable bit rate (VBR)
+    - Multi-flow interference
+    - Long-running scenarios
+    
+    Research questions:
+    - How do different QoS policies behave under bursty traffic?
+    - Which classes degrade first under congestion?
+    
+    ---
+    
+    ## Phase 3: Controller Prototype (Planned)
+    
+    Goals:
+    - Introduce a control loop that modifies QoS policy during runtime
+    
+    Features:
+    - Periodic metric collection
+    - Policy.json regeneration
+    - Live tc reconfiguration
+    
+    Controller inputs:
+    - Throughput
+    - Loss
+    - Delay
+    - Queue depth (optional)
+    
+    Controller outputs:
+    - Adjusted class min/ceil rates
+    - Priority rebalancing
+    
+    ---
+    
+    ## Phase 4: Forecasting Algorithms (Research Core)
+    
+    Algorithms to evaluate:
+    - Moving average / EWMA
+    - ARIMA time-series prediction
+    - Threshold-based heuristics
+    - PID-style control
+    - (Optional) Reinforcement learning
+    
+    Metrics for evaluation:
+    - Stability
+    - Convergence speed
+    - Fairness
+    - QoS violations
+    
+    Research questions:
+    - Can future congestion be predicted from traffic history?
+    - Which algorithms best maintain QoS guarantees?
+    
+    ---
+    
+    ## Phase 5: Evaluation & Thesis Results
+    
+    Goals:
+    - Compare static QoS vs adaptive QoS
+    - Quantify benefits of prediction
+    - Produce reproducible datasets
+    - Generate figures and tables for thesis
+    
+    Deliverables:
+    - Dataset of runs
+    - CSV summaries
+    - Graphs
+    - Final analysis scripts
+```
+
+### FILE: docs/TRAFFIC_MODEL.md
+```
+    # Traffic Generation Model
+    
+    This document describes how traffic is generated in the QoS Lab platform, including protocol choice, flow structure, and traffic patterns.
+    
+    ---
+    
+    ## Protocol Choice: UDP
+    
+    All traffic flows are generated using UDP.
+    
+    ### Rationale
+    
+    UDP was chosen because:
+    
+    - It provides full control over sending rate (no congestion control)
+    - It allows reproducible and deterministic traffic patterns
+    - It avoids interference from TCP algorithms (CUBIC, BBR, etc.)
+    - It exposes network behavior directly (loss, delay, jitter)
+    - It is commonly used for real-time traffic (VoIP, video, gaming)
+    
+    TCP would adapt automatically and hide the effect of QoS policies, making controlled experimentation difficult.
+    
+    This platform focuses on **network-level QoS**, not transport-level congestion control.
+    
+    ---
+    
+    ## Flow Model
+    
+    Each traffic flow is defined by a `FlowConfig`:
+    
+    - source host (host1)
+    - destination host (host2)
+    - UDP destination port (mapped to traffic class)
+    - payload size
+    - sending rate (pps or bps)
+    - duration
+    - start offset
+    - jitter
+    - burst specification (optional)
+    - rate schedule (optional)
+    
+    Each flow is independent and runs in its own thread.
+    
+    ---
+    
+    ## Packet Format
+    
+    Each UDP packet contains a small header:
+    (flow_id, sequence_number, send_timestamp_ns)
+    
+    This enables the receiver to compute:
+    
+    - packet loss
+    - reordering
+    - jitter
+    - one-way delay (with NTP sync)
+    
+    Payload is padded to the configured payload size.
+    
+    ---
+    
+    ## Traffic Classes
+    
+    Traffic classes are logical abstractions mapped to QoS classes:
+    
+    - voip
+    - video
+    - be (best effort)
+    - bulk
+    
+    Each class corresponds to:
+    - a UDP port
+    - a DSCP marking
+    - a QoS class in `tc`
+    
+    This enables classification and per-class statistics.
+    
+    ---
+    
+    ## Rate Control Methods
+    
+    Flows can be generated using different rate control methods:
+    
+    ### 1. Constant Bit Rate (CBR)
+    ```"rate_bps": 100000000```
+    
+    
+    Packets are sent at a fixed rate.
+    
+    ---
+    
+    ### 2. Variable Bit Rate (VBR)
+    
+    ```"vbr": true```
+    
+    
+    Packet intervals are randomly varied ±20%.
+    
+    Used to simulate video-like traffic.
+    
+    ---
+    
+    ### 3. Rate Schedules (Time-Varying)
+    
+    ```
+    "rate_schedule": [
+    { "start_s": 0, "end_s": 10, "rate_bps": 50e6 },
+    { "start_s": 10, "end_s": 20, "rate_bps": 150e6 }
+    ]
+    ```
+    
+    Allows stepwise changes in traffic load over time.
+    
+    ---
+    
+    ### 4. Microbursts
+    
+    ```
+    "burst": {
+    "every_ms": 500,
+    "for_ms": 50,
+    "multiplier": 6.0
+    }
+    ```
+    
+    
+    Traffic periodically spikes above baseline rate.
+    
+    Models:
+    - buffer stress
+    - real-world aggregation bursts
+    - incast-like behavior
+    
+    ---
+    
+    ## Timing Model
+    
+    - Time base: `time.monotonic()` for scheduling
+    - Send timestamps: `time.time_ns()` for OWD
+    - Bounded catch-up mode prevents runaway packet floods
+    - Optional jitter adds randomness to packet spacing
+    
+    ---
+    
+    ## Measurement Goals
+    
+    Traffic is designed to evaluate:
+    
+    - throughput per class
+    - loss rate
+    - jitter
+    - one-way delay
+    - behavior under congestion
+    - effect of QoS policies
+    
+    ---
+    
+    ## Limitations
+    
+    - UDP traffic does not model TCP fairness
+    - No application-layer feedback
+    - No retransmissions
+    - No encryption overhead
+    - No flow termination signaling
+    
+    These limitations are intentional to isolate network QoS behavior.
+    
+    ---
+    
+    ## Future Extensions
+    
+    Planned extensions include:
+    
+    - TCP traffic models
+    - mixed UDP/TCP scenarios
+    - trace-driven traffic
+    - replay of real traffic profiles
+    - adaptive traffic patterns driven by controller
+    
+    ---
+    
+    ## Research Value
+    
+    This traffic model enables:
+    
+    - controlled stress testing
+    - reproducible experiments
+    - evaluation of predictive algorithms
+    - study of microburst effects
+    - analysis of scheduling policies
+    
+    It provides a synthetic but configurable approximation of real network workloads.
+    
+```
+
+### FILE: docs/DATASET_SCHEMA.md
+```
+    # Dataset Schema
+    
+    This document defines the structure and semantics of all data produced by QoS Lab experiments, including sender logs, receiver logs, QoS snapshots, and derived summaries.
+    
+    All datasets are stored per run under:
+    
+    ```
+    results/<run_id>/
+    ```
+    
+    
+    ---
+    
+    ## Directory Layout
+    
+    ```
+    results/<run_id>/
+    ├── metadata.json
+    ├── scenario.json
+    ├── dist1_qos_eth2.json
+    ├── host1_logs/
+    │ └── sender.jsonl
+    └── host2_logs/
+    ├── receiver.jsonl
+    └── receiver.stdout
+    ```
+    
+    
+    ---
+    
+    ## 1. metadata.json
+    
+    Describes experiment provenance and configuration.
+    
+    Fields:
+    
+    | Field | Type | Description |
+    |------|------|-------------|
+    | run_id | string | Unique run identifier |
+    | timestamp | ISO string | Start time of experiment |
+    | mode | string | baseline / qos / controller |
+    | scenario_rel | string | Path to scenario file |
+    | git_commit | string | Git commit hash |
+    | git_dirty | bool | Uncommitted changes flag |
+    | inventory_file | string | Device inventory used |
+    | notes | string | Optional notes |
+    | sender | object | Sender device info |
+    | receiver | object | Receiver device info |
+    
+    ---
+    
+    ## 2. scenario.json
+    
+    Copy of the scenario used for this run.
+    
+    Defines flows, rates, bursts, jitter, schedules, and timing.
+    
+    ---
+    
+    ## 3. sender.jsonl (host1_logs)
+    
+    JSON Lines file with sender-side statistics.
+    
+    Record types:
+    
+    ### sender_stats
+    Emitted periodically per flow.
+    
+    ```json
+    {
+      "ts": 1768573126.5,
+      "type": "sender_stats",
+      "flow_id": 3,
+      "class": "bulk",
+      "send_pps_est": 25000.3,
+      "send_bps_est": 140000000.0
+    }
+    ```
+    flow_done
+    
+    Final record per flow.
+    ```
+    {
+      "ts": 1768573200.1,
+      "type": "flow_done",
+      "flow_id": 3,
+      "class": "bulk",
+      "sent_pkts": 450000,
+      "sent_bytes_est": 630000000
+    }
+    ```
+    
+    
+    ## receiver.jsonl (host2_logs)
+    Main measurement dataset.
+    
+    Record types:
+    ### periodic
+    Emitted every report interval per flow.
+    ```
+    {
+      "ts": 1768573126.519,
+      "type": "periodic",
+      "flow_id": 3,
+      "class": "bulk",
+      "pkts": 262605,
+      "bytes": 367647000,
+      "duration_s": 29.99,
+      "payload_bps": 98041318.54,
+      "wire_bps_est": 98181377.57,
+      "lost_pkts_est": 0,
+      "loss_pct_est": 0.0,
+      "jitter_s_est": 0.000116,
+      "first_ts": 1768573093.76,
+      "last_ts": 1768573123.75,
+      "max_seq_seen": -1,
+      "reordered_pkts": 0,
+      "owd_avg_ms": 1.197,
+      "owd_min_ms": 0.44,
+      "owd_max_ms": 6.03,
+      "owd_std_ms": 0.375,
+      "owd_samples": 262605,
+      "owd_neg_samples": 0,
+      "owd_p50_ms": 1.194,
+      "owd_p95_ms": 1.705,
+      "owd_p99_ms": 2.136
+    }
+    ```
+    ### final 
+    Final snapshot at termination.
+    
+    Same schema as periodic with "type": "final".
+    
+    ## 5. dist*_qos_ethX.json
+    Snapshot of Linux tc class statistics.
+    ```
+    {
+      "iface": "eth2",
+      "mode": "qos",
+      "classes": {
+        "bulk": {
+          "classid": "1:40",
+          "bytes": 616082964,
+          "pkts": 427242,
+          "dropped": 4076,
+          "overlimits": 232503
+        }
+      }
+    }
+    ```
+    
+    ## Derived Metrics (analysis tools)
+    Computed by analysis/analyze_run.py and compare_runs.py:
+    
+    Per class:
+    
+    - flows
+    
+    - payload_mbps
+    
+    - wire_mbps
+    
+    - loss_pct
+    
+    - lost_pkts
+    
+    - jitter_ms
+    
+    - owd_avg_ms
+    
+    - owd_std_ms
+    
+    - owd_p50_ms
+    
+    - owd_p95_ms
+    
+    - owd_p99_ms
+    
+    - owd_samples
+    
+    - owd_neg_samples
+    
+    ## CSV Export Schema
+    Generated via:
+    ```
+    python3 analyze_run.py <run_dir> --csv-out summary.csv
+    ```
+    Columns:
+    ```
+    class,flows,payload_mbps,wire_mbps,loss_pct,lost_pkts,jitter_ms,
+    owd_avg_ms,owd_std_ms,owd_p50_ms,owd_p95_ms,owd_p99_ms,
+    owd_samples,owd_neg_samples
+    ```
+    
+    ## Research Usage
+    This dataset enables:
+    
+    - time-series analysis
+    
+    - per-class QoS comparison
+    
+    - controller feedback loops
+    
+    - ML forecasting
+    
+    - policy optimization studies
+    
+    All records are timestamped and reproducible.
+```
+
+### FILE: docs/CONTROLLER_API.md
+```
+    ---
+    
+    # 📄 `docs/CONTROLLER_API.md`
+    
+    ```md
+    # Controller API Specification
+    
+    This document defines the interface between the adaptive controller and the QoS policy system.
+    
+    The controller is responsible for dynamically generating QoS configurations based on observed traffic and performance metrics.
+    
+    ---
+    
+    ## Design Goals
+    
+    The controller must:
+    
+    - observe network metrics
+    - predict future traffic or congestion
+    - compute new QoS policies
+    - apply them safely to routers
+    - operate in closed-loop control
+    
+    ---
+    
+    ## Inputs to Controller
+    
+    ### 1. Receiver Metrics
+    
+    From receiver.jsonl or CSV summaries:
+    
+    - throughput per class
+    - loss rate
+    - jitter
+    - one-way delay
+    - burst indicators
+    - queue behavior
+    
+    ### 2. TC Statistics
+    
+    From dist*_qos_ethX.json:
+    
+    - dropped packets
+    - overlimits
+    - bytes per class
+    
+    ### 3. Scenario Metadata
+    
+    From metadata.json:
+    
+    - scenario
+    - mode
+    - run history
+    - topology
+    
+    ---
+    
+    ## Controller Output: policy.json
+    
+    The controller produces a policy file compatible with `qos/apply.py`.
+    
+    Example:
+    
+    ```json
+    {
+      "iface": "eth2",
+      "link_mbit": 200,
+      "classes": {
+        "voip":  { "min_mbit": 20, "ceil_mbit": 200, "prio": 0, "dscp": "ef" },
+        "video": { "min_mbit": 60, "ceil_mbit": 200, "prio": 1, "dscp": "af41" },
+        "be":    { "min_mbit": 40, "ceil_mbit": 200, "prio": 2, "dscp": "cs0" },
+        "bulk":  { "min_mbit": 5,  "ceil_mbit": 200, "prio": 3, "dscp": "cs1" }
+      }
+    }
+    ```
+    
+    ## Algorithm Classes
+    
+    Planned controller algorithms:
+    
+    ### 1. Heuristic Rules
+    
+    - if loss > threshold → increase min_mbit
+    
+    - if delay > threshold → raise priority
+    
+    - if bulk dominates → cap bulk class
+    
+    ### 2. Forecasting Models
+    - moving averages
+    
+    - exponential smoothing
+    
+    - ARIMA
+    
+    - Holt-Winters
+    
+    - LSTM (future)
+    
+    Inputs:
+    
+    - throughput time series
+    
+    - burst frequency
+    
+    - delay trends
+    
+    Outputs:
+    
+    - predicted load per class
+    
+    ### 3. Optimization Models
+    
+    Solve constrained optimization:
+    
+    Objective:
+    
+    - minimize delay for VoIP/video
+    
+    - minimize loss
+    
+    - maximize fairness
+    
+    Constraints:
+    
+    - sum(min_mbit) ≤ link_mbit
+    
+    - priorities preserved
+    
+    - stability limits
+    
+    ### Safety Constraints
+    
+    Controller must enforce:
+    
+    - link capacity constraints
+    
+    - minimum guaranteed bandwidth
+    
+    - bounded policy changes
+    
+    - rollback on failure
+    
+    ### Logging
+    
+    Controller must log:
+    
+    - input metrics
+    
+    - predicted values
+    
+    - chosen policy
+    
+    - timestamps
+    
+    - algorithm version
+    
+    Format: JSONL
+    
+    ### Research Metrics
+    
+    Controller performance evaluated by:
+    
+    - QoS improvement vs baseline
+    
+    - convergence speed
+    
+    - stability
+    
+    - oscillation behavior
+    
+    - robustness to bursts
+    
+    ### Extensibility
+    
+    The controller API allows:
+    
+    - multiple algorithm modules
+    
+    - pluggable forecasting backends
+    
+    - comparison of control strategies
+    
+    - repeatable experiments
+    
+    ### Long-Term Vision
+    
+    The controller evolves into a:
+    
+    - closed-loop network optimizer
+    
+    - research testbed for adaptive QoS
+    
+    - evaluation platform for ML-based traffic control
+```
+
+------------------------------
+CORE SOURCE FILES
+------------------------------
+
+### FILE: deploy/run_experiment.sh
+```python
+    #!/usr/bin/env bash
+    set -euo pipefail
+    
+    ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+    INV="${ROOT_DIR}/inventory/devices.json"
+    
+    # Defaults (env MODE still supported)
+    MODE="${MODE:-qos}"
+    SCENARIO_REL="traffic/scenarios/scenario3.json"
+    RUN_HINT=""
+    NOTES=""
+    
+    # Parse args
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --mode)
+          MODE="$2"; shift 2;;
+        --scenario)
+          SCENARIO_REL="$2"; shift 2;;
+        --run-id|--id)
+          RUN_HINT="$2"; shift 2;;
+        --label)
+          RUN_HINT="$2"; shift 2;;
+        --notes)
+          NOTES="$2"; shift 2;;
+        *)
+          # Backward compatible positional args:
+          # run_experiment.sh <scenario_rel> [run_hint] [notes]
+          if [[ "$SCENARIO_REL" == "traffic/scenarios/scenario3.json" && -n "$1" ]]; then
+            SCENARIO_REL="$1"; shift; continue
+          fi
+          if [[ -z "$RUN_HINT" ]]; then
+            RUN_HINT="$1"; shift; continue
+          fi
+          if [[ -z "$NOTES" ]]; then
+            NOTES="$1"; shift; continue
+          fi
+          echo "[run] ERROR: unknown arg: $1" >&2
+          exit 1;;
+      esac
+    done
+    
+    # Validate mode once (after parsing)
+    if [[ "${MODE}" != "qos" && "${MODE}" != "baseline" && "${MODE}" != "controller" ]]; then
+      echo "[run] ERROR: --mode must be qos|baseline|controller (got: ${MODE})" >&2
+      exit 1
+    fi
+    
+    SSH_KEY="${SSH_KEY:-$HOME/.ssh/gns3_lab}"
+    SSH_OPTS=(
+      -i "${SSH_KEY}"
+      -o StrictHostKeyChecking=accept-new
+      -o UserKnownHostsFile="$HOME/.ssh/known_hosts"
+      -o ServerAliveInterval=15
+      -o ServerAliveCountMax=3
+    )
+    RSYNC_SSH="ssh ${SSH_OPTS[*]}"
+    
+    
+    require_cmd() { command -v "$1" >/dev/null 2>&1 || { echo "Missing required command: $1" >&2; exit 1; }; }
+    require_cmd ssh
+    require_cmd rsync
+    require_cmd python3
+    require_cmd date
+    command -v git >/dev/null 2>&1 || echo "[run] warning: git not found; metadata will use nogit"
+    
+    # --- git info (best-effort) ---
+    GIT_COMMIT="$(git -C "${ROOT_DIR}" rev-parse --short HEAD 2>/dev/null || echo 'nogit')"
+    if git -C "${ROOT_DIR}" diff --quiet 2>/dev/null && git -C "${ROOT_DIR}" diff --cached --quiet 2>/dev/null; then
+      GIT_DIRTY="false"
+    else
+      GIT_DIRTY="true"
+    fi
+    
+    # --- scenario short name ---
+    SCENARIO_BASE="$(basename "${SCENARIO_REL}" .json)"   # scenario2
+    
+    # --- link rate (source of truth: policy.json link_mbit if present; else 200) ---
+    LINK_MBIT="$(python3 - <<PY
+    import json, sys
+    p='${ROOT_DIR}/qos/policy.json'
+    try:
+        d=json.load(open(p))
+        print(int(d.get('link_mbit', 200)))
+    except Exception:
+        print(200)
+    PY
+    )"
+    
+    # --- timestamp ---
+    TS_ID="$(date +%Y%m%d_%H%M%S)"
+    TS_ISO="$(date --iso-8601=seconds)"
+    
+    # --- label sanitization (optional) ---
+    sanitize_label() {
+      # lowercase, replace spaces and bad chars with underscore, trim underscores
+      echo "$1" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/_/g; s/^_+|_+$//g'
+    }
+    
+    LABEL=""
+    RUN_ID=""
+    
+    if [[ -z "${RUN_HINT}" ]]; then
+      # fully auto
+      RUN_ID="${TS_ID}__${MODE}__${SCENARIO_BASE}__link${LINK_MBIT}__${GIT_COMMIT}"
+    elif [[ "${RUN_HINT}" == *"__"* ]]; then
+      # treat as explicit run_id
+      RUN_ID="${RUN_HINT}"
+    else
+      # treat as label
+      LABEL="$(sanitize_label "${RUN_HINT}")"
+      if [[ -n "${LABEL}" ]]; then
+        RUN_ID="${TS_ID}__${MODE}__${SCENARIO_BASE}__link${LINK_MBIT}__${GIT_COMMIT}__${LABEL}"
+      else
+        RUN_ID="${TS_ID}__${MODE}__${SCENARIO_BASE}__link${LINK_MBIT}__${GIT_COMMIT}"
+      fi
+    fi
+    
+    RESULTS_DIR="${ROOT_DIR}/results/${RUN_ID}"
+    mkdir -p "${RESULTS_DIR}"
+    
+    echo "[run] scenario=${SCENARIO_REL}"
+    echo "[run] mode=${MODE}"
+    echo "[run] run_id=${RUN_ID}"
+    echo "[run] results_dir=${RESULTS_DIR}"
+    echo "[run] git_commit=${GIT_COMMIT} dirty=${GIT_DIRTY}"
+    echo "[run] notes=${NOTES}"
+    
+    # -------- inventory helpers (python stdlib) --------
+    get_device_by_tag() {
+      local tag="$1"
+      python3 - "$INV" "$tag" <<'PY'
+    import json, sys
+    inv = json.load(open(sys.argv[1]))
+    tag = sys.argv[2]
+    for d in inv["devices"]:
+        if tag in d.get("tags", []):
+            print(d["name"], d["user"], d["ip"], d["dest"], d["push"])
+            sys.exit(0)
+    sys.exit(1)
+    PY
+    }
+    
+    get_devices_by_tag() {
+      local tag="$1"
+      python3 - "$INV" "$tag" <<'PY'
+    import json, sys
+    inv = json.load(open(sys.argv[1]))
+    tag = sys.argv[2]
+    found = 0
+    for d in inv["devices"]:
+        if tag in d.get("tags", []):
+            print(d["name"], d["user"], d["ip"], d["dest"], d["push"])
+            found += 1
+    if found == 0:
+        sys.exit(1)
+    PY
+    }
+    
+    read -r S_NAME S_USER S_IP S_DEST S_PUSH < <(get_device_by_tag sender)
+    read -r R_NAME R_USER R_IP R_DEST R_PUSH < <(get_device_by_tag receiver)
+    
+    echo "[run] sender=${S_NAME} ${S_USER}@${S_IP}:${S_DEST}"
+    echo "[run] receiver=${R_NAME} ${R_USER}@${R_IP}:${R_DEST}"
+    
+    # --- write metadata.json early ---
+    cat > "${RESULTS_DIR}/metadata.json" <<JSON
+    {
+      "run_id": "${RUN_ID}",
+      "timestamp": "${TS_ISO}",
+      "mode": "${MODE}",
+      "scenario_rel": "${SCENARIO_REL}",
+      "git_commit": "${GIT_COMMIT}",
+      "git_dirty": ${GIT_DIRTY},
+      "inventory_file": "inventory/devices.json",
+      "notes": $(python3 - <<PY
+    import json
+    print(json.dumps("${NOTES}"))
+    PY
+    ),
+      "sender": {
+        "name": "${S_NAME}",
+        "ip": "${S_IP}",
+        "dest": "${S_DEST}"
+      },
+      "receiver": {
+        "name": "${R_NAME}",
+        "ip": "${R_IP}",
+        "dest": "${R_DEST}"
+      }
+    }
+    JSON
+    
+    # -------- 1) push latest files everywhere --------
+    echo "[run] pushing repo content to devices..."
+    bash "${ROOT_DIR}/deploy/push_all.sh"
+    
+    # Save exact scenario/policy used into results for reproducibility
+    cp -f "${ROOT_DIR}/${SCENARIO_REL}" "${RESULTS_DIR}/scenario.json" || true
+    cp -f "${ROOT_DIR}/qos/policy.json" "${RESULTS_DIR}/policy.json" || true
+    
+    # -------- 2) apply/clear QoS on all dist routers --------
+    if [[ "${MODE}" == "qos" ]]; then
+      echo "[run] applying QoS policy on dist routers..."
+      while read -r D_NAME D_USER D_IP D_DEST D_PUSH; do
+        echo "  - ${D_NAME} ${D_USER}@${D_IP}"
+        ssh "${SSH_OPTS[@]}" "${D_USER}@${D_IP}" \
+          "python3 '${D_DEST}/apply.py' '${D_DEST}/policy.json'"
+          sleep 1
+      done < <(get_devices_by_tag dist)
+    else
+      echo "[run] applying baseline shaping on dist routers (HTB+fq_codel)..."
+      while read -r D_NAME D_USER D_IP D_DEST D_PUSH; do
+        echo "  - ${D_NAME} ${D_USER}@${D_IP}"
+        ssh "${SSH_OPTS[@]}" "${D_USER}@${D_IP}" \
+          "python3 '${D_DEST}/baseline_htb.py' --iface eth2 --link-mbit ${LINK_MBIT}"
+          sleep 1
+      done < <(get_devices_by_tag dist)
+    fi
+    
+    # -------- 3) start receiver (remote background) --------
+    echo "[run] starting receiver on ${R_NAME}..."
+    ssh "${SSH_OPTS[@]}" "${R_USER}@${R_IP}" "mkdir -p '${R_DEST}/logs' && rm -f '${R_DEST}/logs/'*"
+    
+    RX_CMD="cd '${R_DEST}' && nohup env PYTHONDONTWRITEBYTECODE=1 doas python3 -u receiver.py --out ./logs/receiver.jsonl --truncate --report-interval 1 --duration 90 > ./logs/receiver.stdout 2>&1 & echo \$!"
+    RX_PID="$(ssh "${SSH_OPTS[@]}" "${R_USER}@${R_IP}" "${RX_CMD}")"
+    echo "[run] receiver pid=${RX_PID}"
+    
+    # -------- 4) run sender scenario --------
+    echo "[run] running sender scenario on ${S_NAME}..."
+    ssh "${SSH_OPTS[@]}" "${S_USER}@${S_IP}" "mkdir -p '${S_DEST}/logs' && rm -f '${S_DEST}/logs/'*"
+    
+    TX_CMD="cd '${S_DEST}' && env PYTHONDONTWRITEBYTECODE=1 doas python3 run.py --scenario './scenarios/$(basename "${SCENARIO_REL}")' --out ./logs/sender.jsonl --stats-interval 1"
+    ssh "${SSH_OPTS[@]}" "${S_USER}@${S_IP}" "${TX_CMD}"
+    
+    echo "[run] sender finished. waiting briefly for receiver to flush..."
+    sleep 2
+    # wrapping up receiver properly
+    echo "[run] stopping receiver pid=${RX_PID}..."
+    ssh "${SSH_OPTS[@]}" "${R_USER}@${R_IP}" "kill -INT ${RX_PID} >/dev/null 2>&1 || true"
+    sleep 1
+    
+    # -------- 5) snapshot QoS stats --------
+    echo "[run] collecting QoS snapshots..."
+    while read -r D_NAME D_USER D_IP D_DEST D_PUSH; do
+      ssh "${SSH_OPTS[@]}" "${D_USER}@${D_IP}" \
+        "python3 '${D_DEST}/show.py' --iface eth2" \
+        > "${RESULTS_DIR}/${D_NAME}_qos_eth2.json" || true
+    done < <(get_devices_by_tag dist)
+    
+    # -------- 6) pull logs/results --------
+    echo "[run] pulling logs into ${RESULTS_DIR}..."
+    rsync -av -e "${RSYNC_SSH}" "${S_USER}@${S_IP}:${S_DEST}/logs/" "${RESULTS_DIR}/${S_NAME}_logs/" || true
+    rsync -av -e "${RSYNC_SSH}" "${R_USER}@${R_IP}:${R_DEST}/logs/" "${RESULTS_DIR}/${R_NAME}_logs/" || true
+    
+    # -------- 7) append a run record (runs/runs.csv) --------
+    mkdir -p "${ROOT_DIR}/runs"
+    RUNS_CSV="${ROOT_DIR}/runs/runs.csv"
+    if [[ ! -f "${RUNS_CSV}" ]]; then
+      echo "run_id,timestamp,mode,commit,dirty,scenario,notes" > "${RUNS_CSV}"
+    fi
+    
+    NOTES_ESC="${NOTES//\"/\"\"}"
+    echo "${RUN_ID},${TS_ISO},${MODE},${GIT_COMMIT},${GIT_DIRTY},${SCENARIO_REL},\"${NOTES_ESC}\"" >> "${RUNS_CSV}"
+    echo "[run] appended ${RUNS_CSV}"
+    
+    echo "[run] done ✅"
+    echo "[run] results saved: ${RESULTS_DIR}"
+```
+
+### FILE: qos/policy.json
+```python
+    {
+      "iface": "eth2",
+      "link_mbit": 200,
+      "classes": {
+        "voip":  { "min_mbit": 10, "ceil_mbit": 200, "prio": 0, "dscp": "ef"   },
+        "video": { "min_mbit": 80, "ceil_mbit": 200, "prio": 1, "dscp": "af41" },
+        "be":    { "min_mbit": 60, "ceil_mbit": 200, "prio": 2, "dscp": "cs0"  },
+        "bulk":  { "min_mbit": 10, "ceil_mbit": 200, "prio": 3, "dscp": "cs1"  }
+      }
+    }
+    
+```
+
+### FILE: traffic/run.py
+```python
+    import argparse
+    import json
+    import os
+    import random
+    import socket
+    import struct
+    import threading
+    import time
+    from dataclasses import dataclass
+    from typing import Optional, List, Dict, Any, Tuple, Callable, Literal
+    
+    
+    from profiles import PROFILES, dscp_to_tos
+    
+    HDR_FMT = "!IIQ"
+    HDR_LEN = struct.calcsize(HDR_FMT)
+    L3_OVERHEAD_BYTES = 28  # IPv4+UDP approx
+    RateFn = Callable[[float], float]  # t_rel_s -> pps
+    CatchupMode = Literal["none", "bounded"]
+    
+    @dataclass
+    class BurstSpec:
+        every_s: float
+        for_s: float
+        multiplier: float
+    
+    def parse_burst(obj: Any) -> Optional[BurstSpec]:
+        if not obj:
+            return None
+    
+        # accept ms or s variants to be nice
+        if "every_ms" in obj or "for_ms" in obj:
+            every_s = float(obj.get("every_ms", 0.0)) / 1000.0
+            for_s = float(obj.get("for_ms", 0.0)) / 1000.0
+        else:
+            every_s = float(obj.get("every_s", 0.0))
+            for_s = float(obj.get("for_s", 0.0))
+    
+        mult = float(obj.get("multiplier", 1.0))
+        if every_s <= 0 or for_s <= 0 or mult <= 0:
+            return None
+        if for_s >= every_s:
+            return None
+    
+        return BurstSpec(every_s=every_s, for_s=for_s, multiplier=mult)
+    
+    
+    def burst_wrap(base: RateFn, burst: BurstSpec) -> RateFn:
+        def f(t: float) -> float:
+            pps = base(t)
+            if pps <= 0:
+                return 0.0
+            phase = t % burst.every_s
+            if phase < burst.for_s:
+                return pps * burst.multiplier
+            return pps
+        return f
+    
+    @dataclass
+    class RateStep:
+        start_s: float
+        end_s: float
+        rate_bps: float
+    
+    
+    @dataclass
+    class FlowConfig:
+        flow_id: int
+        klass: str
+        dst_ip: str
+        dport: int
+        payload_size: int
+        duration_s: float
+        start_offset_s: float = 0.0
+        jitter_s: float = 0.0
+        vbr: bool = False
+        pps: Optional[float] = None
+        rate_steps: Optional[List[RateStep]] = None
+        burst: Optional["BurstSpec"] = None
+        #catchup mode
+        catchup: CatchupMode = "bounded"
+        max_catchup_ms: float = 10.0      # if we're behind > this, resync schedule to now
+        max_burst_pkts: int = 200         # safety cap: max packets sent in one loop iteration
+    
+    
+    
+    def make_payload(flow_id: int, seq: int, payload_size: int) -> bytes:
+        send_ts_ns = time.time_ns()
+        header = struct.pack(HDR_FMT, flow_id, seq, send_ts_ns)
+        pad_len = max(0, payload_size - len(header))
+        return header + (b"\xaa" * pad_len)
+    
+    
+    def pps_from_rate(rate_bps: float, payload_size: int) -> float:
+        pkt_bits = (payload_size + L3_OVERHEAD_BYTES) * 8
+        return rate_bps / pkt_bits if pkt_bits > 0 else 0.0
+    
+    
+    def parse_rate_schedule(obj: Any) -> List[RateStep]:
+        steps = [RateStep(float(s["start_s"]), float(s["end_s"]), float(s["rate_bps"])) for s in obj]
+        steps.sort(key=lambda s: s.start_s)
+        return steps
+    
+    
+    def current_pps_from_steps(steps: List[RateStep], t_rel: float, payload_size: int) -> float:
+        for s in steps:
+            if s.start_s <= t_rel < s.end_s:
+                return pps_from_rate(s.rate_bps, payload_size)
+        return 0.0
+    
+    
+    def safe_append_jsonl(path: str, obj: dict):
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        with open(path, "a", buffering=1) as f:
+            f.write(json.dumps(obj, separators=(",", ":")) + "\n")
+    
+    
+    
+    def flow_sender(cfg: FlowConfig, out_path: str, stats_interval: float = 0.0):
+        time.sleep(max(0.0, cfg.start_offset_s))
+    
+        tos = dscp_to_tos(PROFILES[cfg.klass].dscp)
+    
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.setsockopt(socket.IPPROTO_IP, socket.IP_TOS, tos)
+        dst = (cfg.dst_ip, cfg.dport)
+    
+        start_mono = time.monotonic()
+        end_mono = start_mono + cfg.duration_s
+        next_send = start_mono
+    
+        seq = 0
+        sent_pkts = 0
+        sent_bytes_est = 0
+    
+        last_stats_t = start_mono
+        last_stats_pkts = 0
+        last_stats_bytes = 0
+    
+        base_rate_fn = compile_rate_fn(cfg)
+        rate_fn = burst_wrap(base_rate_fn, cfg.burst) if cfg.burst is not None else base_rate_fn
+    
+        max_catchup_s = max(0.0, cfg.max_catchup_ms / 1000.0)
+        max_burst_pkts_cfg = max(1, int(cfg.max_burst_pkts))
+    
+        def send_one(now_wall: float):
+            nonlocal seq, sent_pkts, sent_bytes_est
+            payload = make_payload(cfg.flow_id, seq, cfg.payload_size)
+            s.sendto(payload, dst)
+            sent_pkts += 1
+            sent_bytes_est += len(payload) + L3_OVERHEAD_BYTES
+            seq += 1
+    
+        while True:
+            now = time.monotonic()
+            if now >= end_mono:
+                break
+    
+            # wait until scheduled time
+            if now < next_send:
+                time.sleep(min(0.001, next_send - now))
+                continue
+    
+            # too far behind? resync (bounded catch-up behavior)
+            behind = now - next_send
+            if cfg.catchup == "none":
+                # original behavior: drop backlog
+                next_send = now
+            elif behind > max_catchup_s:
+                # we fell behind too far: reset schedule, don't try to catch up
+                next_send = now
+    
+            # dynamic cap: how many pkts could accumulate over max_catchup window
+            dyn_cap = int(pps_now * max_catchup_s) + 5
+            burst_cap = max(1, min(max_burst_pkts_cfg, dyn_cap))
+    
+            if sent_this_loop >= burst_cap:
+                next_send = now2
+                break
+    
+            # send loop (bounded catch-up)
+            sent_this_loop = 0
+            while True:
+                now2 = time.monotonic()
+                if now2 >= end_mono:
+                    break
+                if now2 < next_send:
+                    break
+                if sent_this_loop >= max_burst_pkts:
+                    # safety cap: avoid runaway if rate_fn gets insane
+                    next_send = now2
+                    break
+    
+                t_rel = now2 - start_mono
+                pps_now = rate_fn(t_rel)
+                if pps_now <= 0.0:
+                    # no sending right now; push schedule slightly forward
+                    next_send = now2 + 0.01
+                    break
+    
+                interval = 1.0 / pps_now
+    
+                # apply VBR/jitter to interval
+                eff_interval = interval
+                if cfg.vbr and interval > 0:
+                    eff_interval *= random.uniform(0.8, 1.2)
+                if cfg.jitter_s > 0:
+                    eff_interval += random.uniform(-cfg.jitter_s, cfg.jitter_s)
+                    if eff_interval < 0.0:
+                        eff_interval = 0.0
+    
+                send_one(time.time())
+                sent_this_loop += 1
+    
+                # advance schedule
+                next_send += eff_interval
+    
+                if cfg.catchup == "none":
+                    # never send more than 1 per outer loop
+                    break
+    
+            # ---- periodic stats ----
+            if stats_interval > 0 and (now - last_stats_t) >= stats_interval:
+                dt = now - last_stats_t
+                dp = sent_pkts - last_stats_pkts
+                db = sent_bytes_est - last_stats_bytes
+    
+                bps = (db * 8) / dt if dt > 0 else 0.0
+                pps = dp / dt if dt > 0 else 0.0
+    
+                safe_append_jsonl(out_path, {
+                    "ts": time.time(),
+                    "type": "sender_stats",
+                    "flow_id": cfg.flow_id,
+                    "class": cfg.klass,
+                    "send_pps_est": round(pps, 2),
+                    "send_bps_est": round(bps, 2),
+                })
+    
+                last_stats_t = now
+                last_stats_pkts = sent_pkts
+                last_stats_bytes = sent_bytes_est
+    
+        s.close()
+    
+        safe_append_jsonl(out_path, {
+            "ts": time.time(),
+            "type": "flow_done",
+            "flow_id": cfg.flow_id,
+            "class": cfg.klass,
+            "sent_pkts": sent_pkts,
+            "sent_bytes_est": sent_bytes_est,
+        })
+    
+    
+    
+    
+    
+    def parse_scenario(path: str) -> Dict[str, Any]:
+        with open(path, "r") as f:
+            return json.load(f)
+    
+    
+    def build_flow_configs(scenario: Dict[str, Any]) -> Tuple[str, List[FlowConfig]]:
+        dst_ip = scenario["dst_ip"]
+        duration_s_default = float(scenario.get("duration_s", 30))
+        flow_id = int(scenario.get("flow_id_start", 1))
+    
+        flows_cfg: List[FlowConfig] = []
+    
+        for blk in scenario["flows"]:
+            klass = blk["class"]
+            if klass not in PROFILES:
+                raise SystemExit(f"Unknown class '{klass}'. Known: {list(PROFILES)}")
+    
+            catchup = str(blk.get("catchup", "bounded"))
+            if catchup not in ("none", "bounded"):
+                raise SystemExit(f"Invalid catchup={catchup} (use none|bounded)")
+    
+            max_catchup_ms = float(blk.get("max_catchup_ms", 10.0))
+            max_burst_pkts = int(blk.get("max_burst_pkts", 200))
+    
+    
+            prof = PROFILES[klass]
+            count = int(blk.get("count", 1))
+    
+            payload_size = int(blk.get("payload_size", prof.payload_size))
+            dport = int(blk.get("dport", prof.dport))
+            start_offset_s = float(blk.get("start_offset_s", 0.0))
+            duration_s = float(blk.get("duration_s", duration_s_default))
+            jitter_s = float(blk.get("jitter_s", 0.0))
+            vbr = bool(blk.get("vbr", False))
+    
+            burst = parse_burst(blk.get("burst"))
+    
+            rate_steps: Optional[List[RateStep]] = None
+            pps_val: Optional[float] = None
+    
+            if "rate_schedule" in blk:
+                rate_steps = parse_rate_schedule(blk["rate_schedule"])
+            else:
+                if "rate_bps_each" in blk:
+                    per_flow_rate = float(blk["rate_bps_each"])
+                    pps_val = pps_from_rate(per_flow_rate, payload_size)
+                elif "rate_bps" in blk:
+                    total_rate = float(blk["rate_bps"])
+                    per_flow_rate = total_rate / max(1, count)
+                    pps_val = pps_from_rate(per_flow_rate, payload_size)
+                elif "pps" in blk:
+                    pps_val = float(blk["pps"])
+                else:
+                    raise SystemExit(f"Flow missing rate definition: {blk}")
+    
+            for _ in range(count):
+                flows_cfg.append(
+                    FlowConfig(
+                        flow_id=flow_id,
+                        klass=klass,
+                        dst_ip=dst_ip,
+                        dport=dport,
+                        payload_size=payload_size,
+                        duration_s=duration_s,
+                        start_offset_s=start_offset_s,
+                        jitter_s=jitter_s,
+                        vbr=vbr,
+                        pps=pps_val,
+                        rate_steps=rate_steps,
+                        burst=burst,
+                        catchup=catchup,
+                        max_catchup_ms=max_catchup_ms,
+                        max_burst_pkts=max_burst_pkts,
+                    )
+                )
+                flow_id += 1
+    
+        return dst_ip, flows_cfg
+    
+    def compile_rate_fn(cfg: FlowConfig) -> RateFn:
+        """
+        Returns a function f(t_rel_s)->pps for this flow.
+        Uses cfg.rate_steps if present, else cfg.pps.
+        """
+        if cfg.rate_steps is not None:
+            steps = cfg.rate_steps
+            payload_size = cfg.payload_size
+    
+            def f(t: float) -> float:
+                return current_pps_from_steps(steps, t, payload_size)
+    
+            return f
+    
+        pps = float(cfg.pps or 0.0)
+        return lambda _t: pps
+    
+    
+    def main():
+        ap = argparse.ArgumentParser()
+        ap.add_argument("--scenario", required=True)
+        ap.add_argument("--out", default="./logs/sender.jsonl")
+        ap.add_argument("--stats-interval", type=float, default=1.0, help="seconds; 0 disables per-flow sender stats")
+        args = ap.parse_args()
+        
+        scenario = parse_scenario(args.scenario)
+        seed = int(scenario.get("seed", 12345))
+        random.seed(seed)
+    
+        dst_ip, flows_cfg = build_flow_configs(scenario)
+        os.makedirs(os.path.dirname(args.out) or ".", exist_ok=True)
+    
+        print(f"[sender] dst={dst_ip} flows={len(flows_cfg)} out={args.out}")
+    
+        for cfg in flows_cfg:
+            if cfg.rate_steps:
+                first = cfg.rate_steps[0]
+                pps0 = pps_from_rate(first.rate_bps, cfg.payload_size)
+                print(f"  flow {cfg.flow_id} class={cfg.klass} schedule first={first.rate_bps:.0f}bps => ~{pps0:.1f}pps payload={cfg.payload_size}")
+            else:
+                print(f"  flow {cfg.flow_id} class={cfg.klass} ~{(cfg.pps or 0):.1f}pps payload={cfg.payload_size}")
+    
+        threads = []
+        for cfg in flows_cfg:
+            t = threading.Thread(target=flow_sender, args=(cfg, args.out, args.stats_interval), daemon=True)
+            threads.append(t)
+            t.start()
+    
+        for t in threads:
+            t.join()
+    
+        print("[sender] done.")
+    
+    if __name__ == "__main__":
+        main()
+    
+```
+
+### FILE: traffic/receiver.py
+```python
+    import argparse
+    import json
+    import os
+    import socket
+    import struct
+    import time
+    import random
+    
+    from profiles import PROFILES
+    
+    HDR_FMT = "!IIQ"  # flow_id (u32), seq (u32), send_ts_ns (u64)
+    HDR_LEN = struct.calcsize(HDR_FMT)
+    L3_OVERHEAD_BYTES = 28
+    
+    class FlowStats:
+        def __init__(self, flow_id: int, klass: str):
+            self.flow_id = flow_id
+            self.klass = klass
+            self.first_ts = None
+            self.last_ts = None
+            self.bytes = 0
+            self.pkts = 0
+            self.expected_seq = None
+            self.lost = 0
+            self.prev_transit = None
+            self.jitter = 0.0  # seconds
+            self.max_seq = -1
+            self.reordered = 0
+            # --- One-way delay (OWD) tracking (requires NTP sync) ---
+            self.owd_count = 0
+            self.owd_sum_s = 0.0
+            self.owd_min_s = float("inf")
+            self.owd_max_s = 0.0
+            self.owd_sum_sq_s2 = 0.0  # for stddev
+            self.owd_neg_samples = 0  # diagnostics: negative OWD indicates clock skew
+            # --- OWD reservoir for percentiles ---
+            self.owd_reservoir = []          # stores OWD samples in seconds
+            self.owd_reservoir_max = 2048    # tune: 512/1024/2048 are all fine
+            self.owd_seen_total = 0          # total non-negative OWD samples observed
+    
+        def update(self, seq: int, send_ts_ns: int, pkt_len: int, arrival_ts: float):
+            if self.first_ts is None:
+                self.first_ts = arrival_ts
+            self.last_ts = arrival_ts
+    
+            self.bytes += pkt_len
+            self.pkts += 1
+    
+            # Loss estimate (best effort; ignores reordering)
+            if self.expected_seq is None:
+                self.expected_seq = seq + 1
+            else:
+                if seq >= self.expected_seq:
+                    self.lost += (seq - self.expected_seq)
+                    self.expected_seq = seq + 1
+    
+             # Jitter estimator (RFC3550-style). One-way delay meaningful once clocks synced.
+            send_ts = send_ts_ns / 1e9
+            transit = arrival_ts - send_ts
+    
+            # --- OWD tracking ---
+            # Negative transit can happen with slight clock skew; count it but don't include in stats.
+            if transit < 0:
+                self.owd_neg_samples += 1
+            else:
+                self.owd_count += 1
+                self.owd_sum_s += transit
+                self.owd_sum_sq_s2 += transit * transit
+                if transit < self.owd_min_s:
+                    self.owd_min_s = transit
+                if transit > self.owd_max_s:
+                    self.owd_max_s = transit
+    
+            if self.prev_transit is not None:
+                d = abs(transit - self.prev_transit)
+                self.jitter += (d - self.jitter) / 16.0
+            self.prev_transit = transit
+            # --- reservoir sampling for percentiles ---
+            self.owd_seen_total += 1
+            if len(self.owd_reservoir) < self.owd_reservoir_max:
+                self.owd_reservoir.append(transit)
+            else:
+                j = random.randrange(self.owd_seen_total)
+                if j < self.owd_reservoir_max:
+                    self.owd_reservoir[j] = transit
+    
+        def snapshot(self):
+            if self.first_ts is None or self.last_ts is None or self.last_ts <= self.first_ts:
+                dur = 0.0
+            else:
+                dur = self.last_ts - self.first_ts
+    
+            payload_bps = (self.bytes * 8 / dur) if dur > 0 else 0.0
+            wire_bytes_est = self.bytes + (self.pkts * L3_OVERHEAD_BYTES)
+            wire_bps_est = (wire_bytes_est * 8 / dur) if dur > 0 else 0.0
+    
+            loss_pct = (100.0 * self.lost / (self.lost + self.pkts)) if (self.lost + self.pkts) > 0 else 0.0
+    
+                    # --- OWD summary (ms) ---
+            if self.owd_count > 0:
+                owd_avg_ms = (self.owd_sum_s / self.owd_count) * 1000.0
+                owd_min_ms = (self.owd_min_s * 1000.0) if self.owd_min_s != float("inf") else 0.0
+                owd_max_ms = self.owd_max_s * 1000.0
+            else:
+                owd_avg_ms = 0.0
+                owd_min_ms = 0.0
+                owd_max_ms = 0.0
+    
+            if self.owd_count > 1:
+                mean_s = self.owd_sum_s / self.owd_count
+                var_s2 = max(0.0, (self.owd_sum_sq_s2 / self.owd_count) - (mean_s * mean_s))
+                owd_std_ms = (var_s2 ** 0.5) * 1000.0
+            else:
+                owd_std_ms = 0.0
+    
+            def pct_from_reservoir(p: float) -> float:
+                # p in [0,1], returns milliseconds
+                if not self.owd_reservoir:
+                    return 0.0
+                xs = sorted(self.owd_reservoir)
+                k = int(round((len(xs) - 1) * p))
+                k = max(0, min(k, len(xs) - 1))
+                return xs[k] * 1000.0
+    
+            owd_p50_ms = pct_from_reservoir(0.50)
+            owd_p95_ms = pct_from_reservoir(0.95)
+            owd_p99_ms = pct_from_reservoir(0.99)
+    
+            return {
+                "flow_id": int(self.flow_id),
+                "class": str(self.klass),
+                "pkts": int(self.pkts),
+                "bytes": int(self.bytes),
+                "duration_s": float(round(dur, 6)),
+                "payload_bps": float(round(payload_bps, 2)),
+                "wire_bps_est": float(round(wire_bps_est, 2)),
+                "lost_pkts_est": int(self.lost),
+                "loss_pct_est": float(round(loss_pct, 4)),
+                "jitter_s_est": float(round(self.jitter, 6)),
+                "first_ts": float(self.first_ts) if self.first_ts is not None else None,
+                "last_ts": float(self.last_ts) if self.last_ts is not None else None,
+                "max_seq_seen":int(self.max_seq),
+                "reordered_pkts":int(self.reordered),
+                "owd_avg_ms": float(round(owd_avg_ms, 3)),
+                "owd_min_ms": float(round(owd_min_ms, 3)),
+                "owd_max_ms": float(round(owd_max_ms, 3)),
+                "owd_std_ms": float(round(owd_std_ms, 3)),
+                "owd_samples": int(self.owd_count),
+                "owd_neg_samples": int(self.owd_neg_samples),
+                "owd_p50_ms": float(round(owd_p50_ms, 3)),
+                "owd_p95_ms": float(round(owd_p95_ms, 3)),
+                "owd_p99_ms": float(round(owd_p99_ms, 3)),
+                "owd_reservoir_n": int(len(self.owd_reservoir)),
+                "owd_seen_total": int(self.owd_seen_total),
+             }
+    
+    
+    def bind_sockets(bind_ip: str, classes):
+        socks = {}
+        for c in classes:
+            if c not in PROFILES:
+                raise SystemExit(f"Unknown class '{c}'. Known: {list(PROFILES)}")
+            port = PROFILES[c].dport
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            s.bind((bind_ip, port))
+            s.setblocking(False)
+            socks[c] = s
+        return socks
+    
+    
+    def safe_write_jsonl_line(fp, obj: dict):
+        # Ensure no non-serializable types slip through
+        line = json.dumps(obj, separators=(",", ":"), ensure_ascii=False)
+        fp.write(line + "\n")
+        fp.flush()
+    
+    
+    def main():
+        ap = argparse.ArgumentParser()
+        ap.add_argument("--bind", default="0.0.0.0")
+        ap.add_argument("--classes", default="voip,video,bulk,be")
+        ap.add_argument("--duration", type=float, default=0.0, help="0 = run forever")
+        ap.add_argument("--out", default="./logs/receiver.jsonl")
+        ap.add_argument("--report-interval", type=float, default=5.0, help="0 disables periodic snapshots")
+        ap.add_argument("--truncate", action="store_true", help="truncate output file at start")
+        args = ap.parse_args()
+    
+        classes = [c.strip() for c in args.classes.split(",") if c.strip()]
+        socks = bind_sockets(args.bind, classes)
+    
+        out_dir = os.path.dirname(args.out) or "."
+        os.makedirs(out_dir, exist_ok=True)
+        if args.truncate:
+            open(args.out, "w").close()
+    
+        flows = {}  # (klass, flow_id) -> FlowStats
+        start = time.time()
+        last_report = start
+        seen_any = False
+    
+        ports = [PROFILES[c].dport for c in classes]
+        print(f"[receiver] listening on {args.bind} classes={classes} ports={ports}")
+        print(f"[receiver] writing JSONL to {args.out}")
+        print("[receiver] Ctrl+C writes a final snapshot.")
+    
+        with open(args.out, "a", buffering=1) as f:
+            try:
+                while True:
+                    now = time.time()
+                    if args.duration > 0 and (now - start) >= args.duration:
+                        break
+    
+                    got = False
+                    for klass, s in socks.items():
+                        try:
+                            data, _addr = s.recvfrom(65535)
+                        except BlockingIOError:
+                            continue
+    
+                        got = True
+                        if not seen_any:
+                            print("[receiver] first packet received ✅")
+                            seen_any = True
+    
+                        arrival = time.time()
+                        if len(data) < HDR_LEN:
+                            continue
+    
+                        flow_id, seq, send_ts_ns = struct.unpack(HDR_FMT, data[:HDR_LEN])
+                        key = (klass, flow_id)
+                        st = flows.get(key)
+                        if st is None:
+                            st = FlowStats(flow_id=int(flow_id), klass=klass)
+                            flows[key] = st
+    
+                        st.update(seq=int(seq), send_ts_ns=int(send_ts_ns), pkt_len=len(data), arrival_ts=arrival)
+    
+                    if args.report_interval > 0 and (now - last_report) >= args.report_interval:
+                        ts = time.time()
+                        for st in flows.values():
+                            safe_write_jsonl_line(f, {"ts": ts, "type": "periodic", **st.snapshot()})
+                        last_report = now
+    
+                    if not got:
+                        time.sleep(0.001)
+    
+            except KeyboardInterrupt:
+                print("\n[receiver] interrupted. Writing final snapshot...")
+    
+            finally:
+                ts = time.time()
+                for st in flows.values():
+                    safe_write_jsonl_line(f, {"ts": ts, "type": "final", **st.snapshot()})
+                print(f"[receiver] done. flows={len(flows)}")
+    
+    
+    if __name__ == "__main__":
+        main()
+    
+```
+
+### FILE: analysis/analyze_run.py
+```python
+    #!/usr/bin/env python3
+    import argparse, json, os
+    from collections import defaultdict
+    import math
+    
+    # If you want wire rate estimation at analysis time, define this
+    # to match the receiver's L3_OVERHEAD_BYTES (or just set 0 to disable).
+    L3_OVERHEAD_BYTES = 28  # typical IPv4+UDP overhead (no L2). adjust if your receiver uses a different value.
+    
+    def load_latest_per_flow(receiver_jsonl_path: str):
+        """
+        Returns one record per flow_id.
+        Prefer type=='final' if present, else use the latest periodic record.
+        """
+        last_periodic = {}
+        finals = {}
+    
+        with open(receiver_jsonl_path, "r") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                rec = json.loads(line)
+                fid = rec.get("flow_id")
+                if fid is None:
+                    continue
+                rtype = rec.get("type")
+                if rtype == "final":
+                    finals[fid] = rec
+                elif rtype == "periodic":
+                    # # keep the latest by timestamp
+                    prev = last_periodic.get(fid)
+                    if prev is None or rec.get("ts", 0) >= prev.get("ts", 0):
+                        last_periodic[fid] = rec
+    
+        if finals:
+            return list(finals.values()), "final"
+        if last_periodic:
+            return list(last_periodic.values()), "periodic(last)"
+        return [], "none"
+    
+    def agg_by_class(rows):
+        byc = defaultdict(list)
+        for r in rows:
+            byc[r.get("class", "unknown")].append(r)
+    
+        out = {}
+        for cls, items in byc.items():
+            flows = len(items)
+    
+            total_bytes = sum(int(r.get("bytes", 0)) for r in items)
+            total_pkts  = sum(int(r.get("pkts", 0)) for r in items)
+            total_lost  = sum(int(r.get("lost_pkts_est", 0)) for r in items)
+    
+            # ---- Class window (Option B) ----
+            # Use min(first_ts) and max(last_ts) across flows in this class.
+            first_ts_vals = [float(r["first_ts"]) for r in items if r.get("first_ts") is not None]
+            last_ts_vals  = [float(r["last_ts"])  for r in items if r.get("last_ts")  is not None]
+    
+            if first_ts_vals and last_ts_vals:
+                class_first_ts = min(first_ts_vals)
+                class_last_ts = max(last_ts_vals)
+                class_dur = max(0.0, class_last_ts - class_first_ts)
+            else:
+                class_first_ts = None
+                class_last_ts = None
+                # Fallback if timestamps missing: use max(duration_s) like you did before
+                class_dur = max((float(r.get("duration_s", 0.0)) for r in items), default=0.0)
+    
+            # Throughput computed from total bytes / class duration
+            payload_bps = (total_bytes * 8 / class_dur) if class_dur > 0 else 0.0
+    
+            # Wire estimate: payload + per-packet overhead (must match how receiver estimated it)
+            wire_bytes_est = total_bytes + (total_pkts * L3_OVERHEAD_BYTES)
+            wire_bps = (wire_bytes_est * 8 / class_dur) if class_dur > 0 else 0.0
+    
+            # ---- Loss % (unchanged) ----
+            loss_pct = (100.0 * total_lost / (total_pkts + total_lost)) if (total_pkts + total_lost) > 0 else 0.0
+    
+            # ---- Jitter: mean of per-flow estimates (still a “summary of summaries”) ----
+            jitter_s = sum(float(r.get("jitter_s_est", 0.0)) for r in items) / max(flows, 1)
+    
+            # ---- OWD aggregation (same as you had) ----
+            owd_samples = sum(int(x.get("owd_samples", 0)) for x in items)
+            owd_neg = sum(int(x.get("owd_neg_samples", 0)) for x in items)
+    
+            # weighted avg by samples (better than mean of means)
+            owd_avg_ms = 0.0
+            if owd_samples > 0:
+                owd_avg_ms = (
+                    sum(float(x.get("owd_avg_ms", 0.0)) * int(x.get("owd_samples", 0)) for x in items)
+                    / owd_samples
+                )
+    
+            # Percentiles aren't additive; max across flows is a robust summary
+            owd_p50_ms = max((float(x.get("owd_p50_ms", 0.0)) for x in items), default=0.0)
+            owd_p95_ms = max((float(x.get("owd_p95_ms", 0.0)) for x in items), default=0.0)
+            owd_p99_ms = max((float(x.get("owd_p99_ms", 0.0)) for x in items), default=0.0)
+            owd_std_ms = max((float(x.get("owd_std_ms", 0.0)) for x in items), default=0.0)
+    
+            # Keep your existing keys so main()/CSV don’t break.
+            out[cls] = {
+                "flows": flows,
+                "bytes": total_bytes,
+                "pkts": total_pkts,
+                "lost_pkts_est": total_lost,
+                "loss_pct_est": loss_pct,
+    
+                # Option B results (computed from bytes & class duration)
+                "payload_bps_sum": payload_bps,
+                "wire_bps_est_sum": wire_bps,
+                "jitter_s_est_mean": jitter_s,
+    
+                # extra (useful for debugging / CSV later)
+                "class_first_ts": class_first_ts,
+                "class_last_ts": class_last_ts,
+                "class_duration_s": class_dur,
+    
+                # OWD
+                "owd_avg_ms": owd_avg_ms,
+                "owd_std_ms": owd_std_ms,
+                "owd_p50_ms": owd_p50_ms,
+                "owd_p95_ms": owd_p95_ms,
+                "owd_p99_ms": owd_p99_ms,
+                "owd_samples": owd_samples,
+                "owd_neg_samples": owd_neg,
+            }
+    
+        return out
+    
+    def fmt_bps(bps: float) -> str:
+        if bps >= 1e9: return f"{bps/1e9:.3f} Gbps"
+        if bps >= 1e6: return f"{bps/1e6:.3f} Mbps"
+        if bps >= 1e3: return f"{bps/1e3:.3f} Kbps"
+        return f"{bps:.1f} bps"
+    
+    def find_receiver_jsonl(run_dir: str) -> str:
+        # Common location created by your runner
+        p = os.path.join(run_dir, "host2_logs", "receiver.jsonl")
+        if os.path.exists(p):
+            return p
+        # Fallback search
+        for root, _, files in os.walk(run_dir):
+            if "receiver.jsonl" in files:
+                return os.path.join(root, "receiver.jsonl")
+        raise FileNotFoundError(f"receiver.jsonl not found under {run_dir}")
+    
+    def main():
+        ap = argparse.ArgumentParser()
+        ap.add_argument("run_dir", help="Path to results/<run_id>")
+        ap.add_argument("--out", default="", help="Optional output json path")
+        ap.add_argument("--csv-out", default="", help="Write per-class summary CSV to this path")
+        args = ap.parse_args()
+    
+        run_dir = args.run_dir.rstrip("/")
+        rx_path = find_receiver_jsonl(run_dir)
+    
+        rows, mode = load_latest_per_flow(rx_path)
+        if not rows:
+            raise SystemExit(f"No periodic or final records found in {rx_path}")
+    
+        summary = agg_by_class(rows)
+        classes = sorted(summary.keys())
+    
+        csv_writer = None
+        csv_file = None
+        if args.csv_out:
+            import csv, os
+            os.makedirs(os.path.dirname(args.csv_out) or ".", exist_ok=True)
+            csv_file = open(args.csv_out, "w", newline="")
+            csv_writer = csv.DictWriter(csv_file, fieldnames=[
+                "class","flows","payload_mbps","wire_mbps","loss_pct","lost_pkts","jitter_ms",
+                "owd_avg_ms","owd_std_ms","owd_p50_ms","owd_p95_ms","owd_p99_ms",
+                "owd_samples","owd_neg_samples"
+            ])
+            csv_writer.writeheader()
+    
+        print(f"Run: {run_dir}")
+        print(f"Receiver log: {rx_path}")
+        print(f"Records used: {mode}\n")
+        print(f"{'class':<8} {'flows':>5} {'payload':>12} {'wire(est)':>12} "
+              f"{'loss%':>8} {'lost_pkts':>10} {'jitter(ms)':>10} "
+              f"{'owd_avg(ms)':>11} {'owd_p95(ms)':>11} {'owd_p99(ms)':>11}{'neg':>6}")
+    
+        for cls in classes:
+            m = summary[cls]
+    
+            payload_mbps = m["payload_bps_sum"] / 1e6
+            wire_mbps = m["wire_bps_est_sum"] / 1e6
+            loss_pct = float(m["loss_pct_est"])
+            lost_pkts = int(m["lost_pkts_est"])
+            jitter_ms = float(m["jitter_s_est_mean"]) * 1000.0
+    
+            # console
+            print(
+                f"{cls:<8} {m['flows']:>5d} "
+                f"{payload_mbps:>10.3f} Mbps {wire_mbps:>10.3f} Mbps "
+                f"{loss_pct:>7.3f}% {lost_pkts:>8d} "
+                f"{jitter_ms:>8.3f} "
+                f"{m['owd_avg_ms']:>11.3f} {m['owd_p95_ms']:>11.3f} {m['owd_p99_ms']:>11.3f} "
+                f"{m['owd_neg_samples']:>6d}"
+            )
+    
+            # CSV
+            if csv_writer:
+                csv_writer.writerow({
+                    "class": cls,
+                    "flows": m["flows"],
+                    "payload_mbps": round(payload_mbps, 6),
+                    "wire_mbps": round(wire_mbps, 6),
+                    "loss_pct": round(loss_pct, 6),
+                    "lost_pkts": lost_pkts,
+                    "jitter_ms": round(jitter_ms, 6),
+                    "owd_avg_ms": round(m["owd_avg_ms"], 6),
+                    "owd_std_ms": round(m["owd_std_ms"], 6),
+                    "owd_p50_ms": round(m["owd_p50_ms"], 6),
+                    "owd_p95_ms": round(m["owd_p95_ms"], 6),
+                    "owd_p99_ms": round(m["owd_p99_ms"], 6),
+                    "owd_samples": m["owd_samples"],
+                    "owd_neg_samples": m["owd_neg_samples"],
+                })
+    
+        if csv_file:
+            csv_file.close()
+    
+    
+        if args.out:
+            with open(args.out, "w") as f:
+                json.dump({"records_used": mode, "summary": summary}, f, indent=2)
+            print(f"\nWrote: {args.out}")
+    
+    
+    
+    if __name__ == "__main__":
+        main()
+```
+
+------------------------------
+END OF CONTEXT
+------------------------------

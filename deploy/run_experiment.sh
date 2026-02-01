@@ -3,6 +3,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 INV="${ROOT_DIR}/inventory/devices.json"
+CONTROLLER_PID=""
 
 # Defaults (env MODE still supported)
 MODE="${MODE:-qos}"
@@ -200,7 +201,8 @@ cp -f "${ROOT_DIR}/${SCENARIO_REL}" "${RESULTS_DIR}/scenario.json" || true
 cp -f "${ROOT_DIR}/qos/policy.json" "${RESULTS_DIR}/policy.json" || true
 
 # -------- 2) apply/clear QoS on all dist routers --------
-if [[ "${MODE}" == "qos" ]]; then
+# controller mode should start from QoS policy (not baseline shaping)
+if [[ "${MODE}" == "qos" || "${MODE}" == "controller" ]]; then
   echo "[run] applying QoS policy on dist routers..."
   while read -r D_NAME D_USER D_IP D_DEST D_PUSH; do
     echo "  - ${D_NAME} ${D_USER}@${D_IP}"
@@ -226,6 +228,25 @@ RX_CMD="cd '${R_DEST}' && nohup env PYTHONDONTWRITEBYTECODE=1 doas python3 -u re
 RX_PID="$(ssh "${SSH_OPTS[@]}" "${R_USER}@${R_IP}" "${RX_CMD}")"
 echo "[run] receiver pid=${RX_PID}"
 
+# -------- 3.5) start controller (local background) --------
+if [[ "${MODE}" == "controller" ]]; then
+  echo "[run] starting controller (local)..."
+  # Controller writes results/<run_id>/controller.jsonl by default
+  cd "${ROOT_DIR}" && python3 -u -m controller.main \
+    --run-id "${RUN_ID}" \
+    --results-dir "${RESULTS_DIR}" \
+    --inventory "${INV}" \
+    --policy "${ROOT_DIR}/qos/policy.json" \
+    --ssh-key "${SSH_KEY}" \
+    --ssh-opt "-oStrictHostKeyChecking=accept-new" \
+    --ssh-opt "-oUserKnownHostsFile=$HOME/.ssh/known_hosts" \
+    --ssh-opt "-oServerAliveInterval=15" \
+    --ssh-opt "-oServerAliveCountMax=3" \
+    > "${RESULTS_DIR}/controller.stdout" 2>&1 &
+  CONTROLLER_PID="$!"
+  echo "[run] controller pid=${CONTROLLER_PID}"
+fi
+
 # -------- 4) run sender scenario --------
 echo "[run] running sender scenario on ${S_NAME}..."
 ssh "${SSH_OPTS[@]}" "${S_USER}@${S_IP}" "mkdir -p '${S_DEST}/logs' && rm -f '${S_DEST}/logs/'*"
@@ -235,10 +256,22 @@ ssh "${SSH_OPTS[@]}" "${S_USER}@${S_IP}" "${TX_CMD}"
 
 echo "[run] sender finished. waiting briefly for receiver to flush..."
 sleep 2
+
+# -------- 4.5) stop controller --------
+if [[ "${MODE}" == "controller" && -n "${CONTROLLER_PID}" ]]; then
+  echo "[run] stopping controller pid=${CONTROLLER_PID}..."
+  kill -INT "${CONTROLLER_PID}" >/dev/null 2>&1 || true
+  sleep 1
+  # If it didn't exit, force it.
+  kill -TERM "${CONTROLLER_PID}" >/dev/null 2>&1 || true
+fi
+
 # wrapping up receiver properly
 echo "[run] stopping receiver pid=${RX_PID}..."
 ssh "${SSH_OPTS[@]}" "${R_USER}@${R_IP}" "kill -INT ${RX_PID} >/dev/null 2>&1 || true"
 sleep 1
+
+
 
 # -------- 5) snapshot QoS stats --------
 echo "[run] collecting QoS snapshots..."

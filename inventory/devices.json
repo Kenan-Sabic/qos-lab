@@ -1,8 +1,50 @@
 {
   "devices": [
-    { "name": "dist1", "role": "router", "user": "root",   "ip": "192.168.200.21", "dest": "/root/testbed/qos",     "push": "qos", "tags":["dist"] },
-    { "name": "dist2", "role": "router", "user": "root",   "ip": "192.168.200.22", "dest": "/root/testbed/qos",     "push": "qos", "tags":["dist"] },
-    { "name": "host1", "role": "host",   "user": "alpine", "ip": "192.168.200.31", "dest": "/home/alpine/testbed/traffic", "push": "traffic", "tags":["sender"] },
-    { "name": "host2", "role": "host",   "user": "alpine", "ip": "192.168.200.32", "dest": "/home/alpine/testbed/traffic", "push": "traffic", "tags":["receiver"] }
+    {
+      "name": "dist1",
+      "role": "router",
+      "user": "root",
+      "ip": "192.168.200.21",
+      "dest": "/root/testbed/qos",
+      "push": "qos",
+      "tags": ["dist", "bottleneck"],
+      "qos": {
+        "egress_ifaces": ["eth2"],
+        "default_iface": "eth2",
+        "role": "bottleneck"
+      }
+    },
+    {
+      "name": "dist2",
+      "role": "router",
+      "user": "root",
+      "ip": "192.168.200.22",
+      "dest": "/root/testbed/qos",
+      "push": "qos",
+      "tags": ["dist"],
+      "qos": {
+        "egress_ifaces": ["eth2"],
+        "default_iface": "eth2",
+        "role": "edge"
+      }
+    },
+    {
+      "name": "host1",
+      "role": "host",
+      "user": "alpine",
+      "ip": "192.168.200.31",
+      "dest": "/home/alpine/testbed/traffic",
+      "push": "traffic",
+      "tags": ["sender"]
+    },
+    {
+      "name": "host2",
+      "role": "host",
+      "user": "alpine",
+      "ip": "192.168.200.32",
+      "dest": "/home/alpine/testbed/traffic",
+      "push": "traffic",
+      "tags": ["receiver"]
+    }
   ]
 }
