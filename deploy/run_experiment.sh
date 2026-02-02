@@ -12,34 +12,36 @@ RUN_HINT=""
 NOTES=""
 
 # Parse args
+pos=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --mode)
-      MODE="$2"; shift 2;;
-    --scenario)
-      SCENARIO_REL="$2"; shift 2;;
-    --run-id|--id)
-      RUN_HINT="$2"; shift 2;;
-    --label)
-      RUN_HINT="$2"; shift 2;;
-    --notes)
-      NOTES="$2"; shift 2;;
+    --mode)     MODE="$2"; shift 2;;
+    --scenario) SCENARIO_REL="$2"; shift 2;;
+    --run-id|--id|--label) RUN_HINT="$2"; shift 2;;
+    --notes)    NOTES="$2"; shift 2;;
+    --) shift; break;;
+    -*)
+      echo "[run] ERROR: unknown flag: $1" >&2
+      exit 1
+      ;;
     *)
-      # Backward compatible positional args:
-      # run_experiment.sh <scenario_rel> [run_hint] [notes]
-      if [[ "$SCENARIO_REL" == "traffic/scenarios/scenario3.json" && -n "$1" ]]; then
-        SCENARIO_REL="$1"; shift; continue
+      # Positional: <scenario_rel> [run_hint] [notes]
+      if [[ $pos -eq 0 ]]; then
+        SCENARIO_REL="$1"
+      elif [[ $pos -eq 1 ]]; then
+        RUN_HINT="$1"
+      elif [[ $pos -eq 2 ]]; then
+        NOTES="$1"
+      else
+        echo "[run] ERROR: too many positional args: $1" >&2
+        exit 1
       fi
-      if [[ -z "$RUN_HINT" ]]; then
-        RUN_HINT="$1"; shift; continue
-      fi
-      if [[ -z "$NOTES" ]]; then
-        NOTES="$1"; shift; continue
-      fi
-      echo "[run] ERROR: unknown arg: $1" >&2
-      exit 1;;
+      pos=$((pos+1))
+      shift
+      ;;
   esac
 done
+
 
 # Validate mode once (after parsing)
 if [[ "${MODE}" != "qos" && "${MODE}" != "baseline" && "${MODE}" != "controller" ]]; then
