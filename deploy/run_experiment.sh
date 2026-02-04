@@ -233,21 +233,33 @@ echo "[run] receiver pid=${RX_PID}"
 # -------- 3.5) start controller (local background) --------
 if [[ "${MODE}" == "controller" ]]; then
   echo "[run] starting controller (local)..."
-  # Controller writes results/<run_id>/controller.jsonl by default
-  cd "${ROOT_DIR}" && python3 -u -m controller.main \
-    --run-id "${RUN_ID}" \
-    --results-dir "${RESULTS_DIR}" \
-    --inventory "${INV}" \
-    --policy "${ROOT_DIR}/qos/policy.json" \
-    --ssh-key "${SSH_KEY}" \
-    --ssh-opt "-oStrictHostKeyChecking=accept-new" \
-    --ssh-opt "-oUserKnownHostsFile=$HOME/.ssh/known_hosts" \
-    --ssh-opt "-oServerAliveInterval=15" \
-    --ssh-opt "-oServerAliveCountMax=3" \
-    > "${RESULTS_DIR}/controller.stdout" 2>&1 &
+
+  CONTROLLER_STOP_FILE="${RESULTS_DIR}/STOP_CONTROLLER"
+  rm -f "${CONTROLLER_STOP_FILE}"
+
+  (
+    cd "${ROOT_DIR}" || exit 1
+    # Run controller in a new session (new process group) for reliable shutdown.
+    exec setsid python3 -u -m controller.main \
+      --run-id "${RUN_ID}" \
+      --results-dir "${RESULTS_DIR}" \
+      --inventory "${INV}" \
+      --policy "${ROOT_DIR}/qos/policy.json" \
+      --ssh-key "${SSH_KEY}" \
+      --ssh-opt "StrictHostKeyChecking=accept-new" \
+      --ssh-opt "UserKnownHostsFile=${HOME}/.ssh/known_hosts" \
+      --ssh-opt "ServerAliveInterval=15" \
+      --ssh-opt "ServerAliveCountMax=3" \
+      --strategy "threshold_v1"\
+      --stop-file "${CONTROLLER_STOP_FILE}" \
+      > "${RESULTS_DIR}/controller.stdout" 2>&1
+  ) &
+
   CONTROLLER_PID="$!"
   echo "[run] controller pid=${CONTROLLER_PID}"
 fi
+
+
 
 # -------- 4) run sender scenario --------
 echo "[run] running sender scenario on ${S_NAME}..."
@@ -260,18 +272,26 @@ echo "[run] sender finished. waiting briefly for receiver to flush..."
 sleep 2
 
 # -------- 4.5) stop controller --------
-if [[ "${MODE}" == "controller" && -n "${CONTROLLER_PID}" ]]; then
+if [[ "${MODE}" == "controller" && -n "${CONTROLLER_PID:-}" ]]; then
   echo "[run] stopping controller pid=${CONTROLLER_PID}..."
-  kill -INT "${CONTROLLER_PID}" >/dev/null 2>&1 || true
+
+  # cooperative shutdown
+  if [[ -n "${CONTROLLER_STOP_FILE:-}" ]]; then
+    touch "${CONTROLLER_STOP_FILE}" || true
+  fi
+
+  # give it a moment to see stop-file
   sleep 1
-  # If it didn't exit, force it.
-  kill -TERM "${CONTROLLER_PID}" >/dev/null 2>&1 || true
+
+  # terminate the whole process group (covers ssh children too)
+  kill -TERM -- "-${CONTROLLER_PID}" >/dev/null 2>&1 || true
+  sleep 1
+  kill -KILL -- "-${CONTROLLER_PID}" >/dev/null 2>&1 || true
+
+  # reap it so it doesn't linger as a zombie
+  wait "${CONTROLLER_PID}" >/dev/null 2>&1 || true
 fi
 
-# wrapping up receiver properly
-echo "[run] stopping receiver pid=${RX_PID}..."
-ssh "${SSH_OPTS[@]}" "${R_USER}@${R_IP}" "kill -INT ${RX_PID} >/dev/null 2>&1 || true"
-sleep 1
 
 
 

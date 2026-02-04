@@ -27,3 +27,8 @@ class ControllerLogger:
 
     def log_stop(self, reason: str) -> None:
         self.write({"type": "controller_stop", "reason": reason})
+
+
+    def log_decision(self, payload: Dict[str, Any]) -> None:
+        self.write({"type": "decision", **payload})
+

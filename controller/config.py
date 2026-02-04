@@ -70,7 +70,11 @@ class ControllerConfig:
     log_policies: bool = True
 
     # ---- Strategy selection ----
-    strategy_name: str = "heuristic_ewma"
+    strategy_name: str = "threshold_v1"
 
     # ---- Runtime control ----
     stop_file: Optional[str] = None  # e.g. results/<run_id>/STOP to exit cleanly
+
+
+    # ---- Apply behavior ----
+    apply_enabled: bool = False  # dry-run by default

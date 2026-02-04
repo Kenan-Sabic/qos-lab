@@ -2,6 +2,7 @@
 import os
 import signal
 import time
+import json
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -12,6 +13,7 @@ from controller.ssh import SshConfig, SshTarget
 from controller.ingest_receiver_ssh import ReceiverLogPollerSSH
 from controller.ingest_tc_ssh import TcStatsPollerSSH
 from controller.state import EwmaState
+from controller.strategies.registry import REGISTRY
 
 
 def _agg_receiver_records(records: List[Dict[str, Any]]) -> Dict[str, Dict[str, float]]:
@@ -87,9 +89,24 @@ class ControllerApp:
         )
 
         log_path = str(Path(self.cfg.results_dir) / self.cfg.controller_log_name)
+        print(f"[controller] logging to: {log_path}", flush=True)
         logger = ControllerLogger(path=log_path)
+        with open(self.cfg.policy_path, "r") as f:
+            current_policy = json.load(f)
 
         ewma_state = EwmaState(alpha=self.cfg.ewma_alpha)
+        strategy_cls = REGISTRY.get(self.cfg.strategy_name)
+        if strategy_cls is None:
+            logger.log_stop(f"exception:ValueError:unknown_strategy:{self.cfg.strategy_name}")
+            return 2
+
+        strategy = strategy_cls(self.cfg)
+
+        ctrl_state = {
+            "last_decision_s": -1e9,
+            "last_apply_s": -1e9,
+        }
+
 
         stop = _StopFlag()
         signal.signal(signal.SIGINT, stop.handler)
@@ -117,25 +134,59 @@ class ControllerApp:
 
                 # 1) poll receiver new JSONL records
                 rx_new = rx_poller.poll(timeout_s=10.0)
+
                 rx_agg = _agg_receiver_records(rx_new)
                 ewma = ewma_state.update_from_receiver_agg(rx_agg) if rx_agg else {}
 
-                # 2) poll tc (on same cadence for now; later you can do control_interval cadence)
+                # 2) poll tc
                 tc_raw, tc_delta = tc_poller.poll(timeout_s=10.0)
+
+                now_rel = round(time.monotonic() - t0, 3)
+
+                obs = {
+                    "t_rel_s": now_rel,
+                    "rx_agg": rx_agg,
+                    "ewma": ewma,
+                    "tc_delta": tc_delta,
+                }
 
                 # 3) log tick
                 logger.log_tick({
-                    "t_rel_s": round(time.monotonic() - t0, 3),
+                    "t_rel_s": now_rel,
                     "rx_new_n": len(rx_new),
                     "rx_agg": rx_agg,
                     "ewma": ewma,
                     "tc_delta": tc_delta,
+                    "rx_poll_rc": getattr(rx_poller, "last_rc", None),
+                    "rx_poll_err": getattr(rx_poller, "last_err", ""),
                 })
+
+                # 4) decision every control interval
+                if (now_rel - float(ctrl_state["last_decision_s"])) >= float(self.cfg.control_interval_s):
+                    ctrl_state["last_decision_s"] = now_rel
+
+                    decision = strategy.decide(obs=obs, state=ctrl_state, current_policy=current_policy)
+
+                    logger.log_decision({
+                        "t_rel_s": now_rel,
+                        "strategy": self.cfg.strategy_name,
+                        "action": decision.action,
+                        "reason": decision.reason,
+                        "metrics": decision.metrics,
+                        "proposed_policy": decision.new_policy if decision.new_policy else None,
+                        "apply_enabled": bool(self.cfg.apply_enabled),
+                    })
+
+                    # Phase B2 (later): apply inside decision cadence
+                    if self.cfg.apply_enabled and decision.new_policy is not None and decision.action in ("propose", "apply"):
+                        # TODO: actuate and update ctrl_state["last_apply_s"], current_policy
+                        pass
 
                 time.sleep(max(0.05, float(self.cfg.poll_interval_s)))
 
         except Exception as e:
             logger.log_stop(f"exception:{type(e).__name__}:{e}")
             return 2
+
 
         return 0

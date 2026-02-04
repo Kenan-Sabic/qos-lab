@@ -58,6 +58,10 @@ def build_argparser() -> argparse.ArgumentParser:
              "Example: --ssh-opt StrictHostKeyChecking=accept-new"
     )
 
+    ap.add_argument("--strategy", default="threshold_v1", help="Controller strategy name (e.g., threshold_v1).")
+    ap.add_argument("--apply", action="store_true", help="Actually apply policy changes (default: dry-run).")
+
+
     # Runtime control
     ap.add_argument("--stop-file", default="", help="If set, controller exits when this file exists.")
 
