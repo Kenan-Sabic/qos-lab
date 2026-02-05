@@ -3,6 +3,7 @@ import os
 import signal
 import time
 import json
+import hashlib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -14,6 +15,11 @@ from controller.ingest_receiver_ssh import ReceiverLogPollerSSH
 from controller.ingest_tc_ssh import TcStatsPollerSSH
 from controller.state import EwmaState
 from controller.strategies.registry import REGISTRY
+
+def _policy_hash(pol: Dict[str, Any]) -> str:
+    # stable hash for “same proposal” detection
+    s = json.dumps(pol, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(s.encode("utf-8")).hexdigest()
 
 
 def _agg_receiver_records(records: List[Dict[str, Any]]) -> Dict[str, Dict[str, float]]:
@@ -105,6 +111,9 @@ class ControllerApp:
         ctrl_state = {
             "last_decision_s": -1e9,
             "last_apply_s": -1e9,
+            "last_proposed_s": -1e9,
+            "last_proposed_hash": None,
+            "last_proposed_policy": None,
         }
 
 
@@ -165,8 +174,14 @@ class ControllerApp:
                 if (now_rel - float(ctrl_state["last_decision_s"])) >= float(self.cfg.control_interval_s):
                     ctrl_state["last_decision_s"] = now_rel
 
-                    decision = strategy.decide(obs=obs, state=ctrl_state, current_policy=current_policy)
+                    # In dry-run, feed last proposed policy back in so proposals evolve over time
+                    effective_policy = current_policy
+                    if not self.cfg.apply_enabled:
+                        effective_policy = ctrl_state.get("last_proposed_policy") or current_policy
 
+                    decision = strategy.decide(obs=obs, state=ctrl_state, current_policy=effective_policy)
+
+                    # Log the decision (exactly once)
                     logger.log_decision({
                         "t_rel_s": now_rel,
                         "strategy": self.cfg.strategy_name,
@@ -176,6 +191,24 @@ class ControllerApp:
                         "proposed_policy": decision.new_policy if decision.new_policy else None,
                         "apply_enabled": bool(self.cfg.apply_enabled),
                     })
+
+                    # Virtual apply for dry-run: record and advance the "effective current policy"
+                    if (not self.cfg.apply_enabled) and decision.action == "propose" and decision.new_policy is not None:
+                        h = _policy_hash(decision.new_policy)
+                        last_h = ctrl_state.get("last_proposed_hash")
+
+                        if h != last_h:
+                            ctrl_state["last_proposed_hash"] = h
+                            ctrl_state["last_proposed_policy"] = decision.new_policy
+                            ctrl_state["last_proposed_s"] = now_rel
+
+                            logger.write({
+                                "type": "dryrun_apply",
+                                "t_rel_s": now_rel,
+                                "strategy": self.cfg.strategy_name,
+                                "proposal_hash": h,
+                            })
+
 
                     # Phase B2 (later): apply inside decision cadence
                     if self.cfg.apply_enabled and decision.new_policy is not None and decision.action in ("propose", "apply"):
