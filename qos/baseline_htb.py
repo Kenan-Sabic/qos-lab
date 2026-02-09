@@ -25,11 +25,11 @@ def main() -> None:
 
     # Single class at link rate (cap-only baseline).
     run(["tc", "class", "add", "dev", iface, "parent", "1:", "classid", "1:10",
-         "htb", "rate", rate, "ceil", rate])
+     "htb", "rate", rate, "ceil", rate, "burst", "64k", "cburst", "64k"])
 
     # Attach fq_codel (matches your QoS per-class leaf qdiscs more closely than TBF baseline).
     run(["tc", "qdisc", "add", "dev", iface, "parent", "1:10", "handle", "10:",
-         "fq_codel", "target", "5ms", "interval", "100ms"])
+         "fq_codel", "target", "20ms", "interval", "200ms", "limit", "20000"])
 
     print(f"[baseline_htb] applied cap-only baseline on {iface}: {rate} (HTB + fq_codel)")
 

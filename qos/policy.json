@@ -3,8 +3,8 @@
   "link_mbit": 200,
   "classes": {
     "voip":  { "min_mbit": 10, "ceil_mbit": 200, "prio": 0, "dscp": "ef"   },
-    "video": { "min_mbit": 80, "ceil_mbit": 200, "prio": 1, "dscp": "af41" },
-    "be":    { "min_mbit": 60, "ceil_mbit": 200, "prio": 2, "dscp": "cs0"  },
+    "video": { "min_mbit": 10, "ceil_mbit": 200, "prio": 1, "dscp": "af41" },
+    "be":    { "min_mbit": 10, "ceil_mbit": 200, "prio": 2, "dscp": "cs0"  },
     "bulk":  { "min_mbit": 10, "ceil_mbit": 200, "prio": 3, "dscp": "cs1"  }
   }
 }

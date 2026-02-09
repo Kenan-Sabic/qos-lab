@@ -155,7 +155,7 @@ def flow_sender(cfg: FlowConfig, out_path: str, stats_interval: float = 0.0):
         sent_bytes_est += len(payload) + L3_OVERHEAD_BYTES
         seq += 1
 
-    MIN_INTERVAL_S = 1e-4  # consider 1e-4 if CPU gets hot
+    MIN_INTERVAL_S = 1e-5  # THIS HARD CAPS THROUGHPUT, MINIMUM INTERVAL BETWEEN WHEN PACKETS CAN BE SENT
 
     while True:
         now = time.monotonic()
