@@ -83,4 +83,4 @@ class ControllerConfig:
 
 
     # ---- Apply behavior ----
-    apply_enabled: bool = False  # dry-run by default
+    apply_enabled: bool = True  # dry-run by default

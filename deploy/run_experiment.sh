@@ -226,7 +226,7 @@ fi
 echo "[run] starting receiver on ${R_NAME}..."
 ssh "${SSH_OPTS[@]}" "${R_USER}@${R_IP}" "mkdir -p '${R_DEST}/logs' && rm -f '${R_DEST}/logs/'*"
 
-RX_CMD="cd '${R_DEST}' && nohup env PYTHONDONTWRITEBYTECODE=1 doas python3 -u receiver.py --out ./logs/receiver.jsonl --truncate --report-interval 1 --duration 90 > ./logs/receiver.stdout 2>&1 & echo \$!"
+RX_CMD="cd '${R_DEST}' && nohup env PYTHONDONTWRITEBYTECODE=1 doas python3 -u receiver.py --out ./logs/receiver.jsonl --truncate --report-interval 1 --duration 65 > ./logs/receiver.stdout 2>&1 & echo \$!"
 RX_PID="$(ssh "${SSH_OPTS[@]}" "${R_USER}@${R_IP}" "${RX_CMD}")"
 echo "[run] receiver pid=${RX_PID}"
 
@@ -250,7 +250,8 @@ if [[ "${MODE}" == "controller" ]]; then
       --ssh-opt "UserKnownHostsFile=${HOME}/.ssh/known_hosts" \
       --ssh-opt "ServerAliveInterval=15" \
       --ssh-opt "ServerAliveCountMax=3" \
-      --strategy "threshold_v1"\
+      --strategy "threshold_raw_v1"\
+      --ewma-alpha "0.3"\
       --stop-file "${CONTROLLER_STOP_FILE}" \
       > "${RESULTS_DIR}/controller.stdout" 2>&1
   ) &
