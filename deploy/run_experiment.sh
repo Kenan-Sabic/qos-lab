@@ -166,6 +166,53 @@ read -r R_NAME R_USER R_IP R_DEST R_PUSH < <(get_device_by_tag receiver)
 echo "[run] sender=${S_NAME} ${S_USER}@${S_IP}:${S_DEST}"
 echo "[run] receiver=${R_NAME} ${R_USER}@${R_IP}:${R_DEST}"
 
+# --- scenario duration (single source of truth: scenario.json duration_s) ---
+SCENARIO_PATH="${ROOT_DIR}/${SCENARIO_REL}"
+
+SCENARIO_DURATION_S="$(python3 - <<PY
+import json, sys
+p='${SCENARIO_PATH}'
+try:
+    d=json.load(open(p))
+    print(int(d["duration_s"]))
+except Exception as e:
+    print(f"ERROR: failed to read duration_s from {p}: {e}", file=sys.stderr)
+    sys.exit(1)
+PY
+)"
+
+SCENARIO_INFO="$(python3 - <<PY
+import json, sys
+p='${SCENARIO_PATH}'
+try:
+    d=json.load(open(p))
+    duration = int(d["duration_s"])
+    max_end = 0
+    for i, f in enumerate(d.get("flows", [])):
+        start = float(f.get("start_offset_s", 0))
+        fdur = float(f.get("duration_s", duration))
+        end = start + fdur
+        if end > max_end:
+            max_end = end
+    if max_end > duration:
+        print(f"ERROR: scenario duration_s={duration} but max flow end is {max_end}", file=sys.stderr)
+        sys.exit(2)
+    print(duration)
+except Exception as e:
+    print(f"ERROR: failed to validate scenario {p}: {e}", file=sys.stderr)
+    sys.exit(1)
+PY
+)"
+SCENARIO_DURATION_S="${SCENARIO_INFO}"
+
+# extra time for receiver final flush / late packets
+RECEIVER_FLUSH_MARGIN_S="${RECEIVER_FLUSH_MARGIN_S:-5}"
+RECEIVER_DURATION_S="$((SCENARIO_DURATION_S + RECEIVER_FLUSH_MARGIN_S))"
+
+echo "[run] scenario_duration_s=${SCENARIO_DURATION_S}"
+echo "[run] receiver_duration_s=${RECEIVER_DURATION_S}"
+
+
 # --- write metadata.json early ---
 cat > "${RESULTS_DIR}/metadata.json" <<JSON
 {
@@ -176,6 +223,11 @@ cat > "${RESULTS_DIR}/metadata.json" <<JSON
   "git_commit": "${GIT_COMMIT}",
   "git_dirty": ${GIT_DIRTY},
   "inventory_file": "inventory/devices.json",
+  "timing": {
+    "scenario_duration_s": ${SCENARIO_DURATION_S},
+    "receiver_flush_margin_s": ${RECEIVER_FLUSH_MARGIN_S},
+    "receiver_duration_s": ${RECEIVER_DURATION_S}
+  },
   "notes": $(python3 - <<PY
 import json
 print(json.dumps("${NOTES}"))
@@ -222,11 +274,12 @@ else
   done < <(get_devices_by_tag dist)
 fi
 
+
 # -------- 3) start receiver (remote background) --------
 echo "[run] starting receiver on ${R_NAME}..."
 ssh "${SSH_OPTS[@]}" "${R_USER}@${R_IP}" "mkdir -p '${R_DEST}/logs' && rm -f '${R_DEST}/logs/'*"
 
-RX_CMD="cd '${R_DEST}' && nohup env PYTHONDONTWRITEBYTECODE=1 doas python3 -u receiver.py --out ./logs/receiver.jsonl --truncate --report-interval 1 --duration 65 > ./logs/receiver.stdout 2>&1 & echo \$!"
+RX_CMD="cd '${R_DEST}' && nohup env PYTHONDONTWRITEBYTECODE=1 doas python3 -u receiver.py --out ./logs/receiver.jsonl --truncate --report-interval 1 --duration ${RECEIVER_DURATION_S} > ./logs/receiver.stdout 2>&1 & echo \$!"
 RX_PID="$(ssh "${SSH_OPTS[@]}" "${R_USER}@${R_IP}" "${RX_CMD}")"
 echo "[run] receiver pid=${RX_PID}"
 
@@ -250,7 +303,7 @@ if [[ "${MODE}" == "controller" ]]; then
       --ssh-opt "UserKnownHostsFile=${HOME}/.ssh/known_hosts" \
       --ssh-opt "ServerAliveInterval=15" \
       --ssh-opt "ServerAliveCountMax=3" \
-      --strategy "threshold_raw_v1"\
+      --strategy "threshold_ewma_v1"\
       --ewma-alpha "0.3"\
       --stop-file "${CONTROLLER_STOP_FILE}" \
       > "${RESULTS_DIR}/controller.stdout" 2>&1
