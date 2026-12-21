@@ -29,6 +29,20 @@
       }
     },
     {
+      "name": "core1",
+      "role": "router",
+      "user": "root",
+      "ip": "192.168.200.11",
+      "dest": "/root",
+      "push": "qos",
+      "tags": ["dist"],
+      "qos": {
+        "egress_ifaces": ["eth2"],
+        "default_iface": "eth2",
+        "role": "core"
+      }
+    },
+    {
       "name": "host1",
       "role": "host",
       "user": "alpine",
