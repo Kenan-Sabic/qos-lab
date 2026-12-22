@@ -4,6 +4,9 @@ import json
 import subprocess
 from typing import Any
 
+BURST = "64k"
+CBURST = "64k"
+
 CLASS_IDS = {
     "voip": "1:10",
     "video": "1:20",
@@ -84,20 +87,34 @@ def main() -> None:
 
     cmds: list[list[str]] = []
 
-    # Root HTB qdisc and parent class
+    # Root HTB qdisc
     cmds.append(["tc", "qdisc", "add", "dev", iface, "root", "handle", "1:", "htb", "default", "30"])
-    cmds.append(["tc", "class", "add", "dev", iface, "parent", "1:", "classid", "1:1",
-                 "htb", "rate", f"{link_mbit}mbit", "ceil", f"{link_mbit}mbit"])
+    # Parent class
+    cmds.append([
+        "tc", "class", "add", "dev", iface, "parent", "1:", "classid", "1:1",
+        "htb", "rate", f"{link_mbit}mbit", "ceil", f"{link_mbit}mbit",
+        "burst", BURST, "cburst", CBURST
+    ])
 
     # Child classes
     for name, cfg in plan.items():
         classid = CLASS_IDS[name]
-        cmds.append(["tc", "class", "add", "dev", iface, "parent", "1:1", "classid", classid,
-                     "htb", "rate", f"{cfg['min']}mbit", "ceil", f"{cfg['ceil']}mbit", "prio", str(cfg["prio"])])
+        cmds.append([
+            "tc", "class", "add", "dev", iface, "parent", "1:1", "classid", classid,
+            "htb", "rate", f"{cfg['min']}mbit", "ceil", f"{cfg['ceil']}mbit",
+            "prio", str(cfg["prio"]),
+            "burst", BURST, "cburst", CBURST
+        ])
+
+
 
     # Leaf qdiscs
     for name in plan:
-        cmds.append(["tc", "qdisc", "add", "dev", iface, "parent", CLASS_IDS[name], "handle", LEAF_HANDLES[name], "fq_codel"])
+        cmds.append([
+            "tc", "qdisc", "add", "dev", iface, "parent", CLASS_IDS[name],
+            "handle", LEAF_HANDLES[name],
+            "fq_codel", "target", "20ms", "interval", "200ms", "limit", "20000"
+        ])
 
     # DSCP filters: match ip dsfield VALUE 0xfc (mask ignores ECN)
     # Order: voip, video, be, bulk

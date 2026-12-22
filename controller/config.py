@@ -43,10 +43,16 @@ class ControllerConfig:
     # ---- EWMA / state ----
     ewma_alpha: float = 0.3
 
-    # ---- Strategy thresholds (V1 heuristic) ----
-    loss_threshold_pct: float = 0.5      # trigger congestion reaction
-    voip_owd_threshold_ms: float = 20.0  # VoIP delay protection trigger
-    tc_drop_threshold: int = 10          # dropped pkts per interval
+
+    #---- Strategy thresholds (V1 heuristic) ----
+    loss_threshold_pct: float = 0.5
+    voip_owd_threshold_ms: float = 20.0
+    tc_drop_threshold: int = 10
+
+    # NEW: bulk-only threshold + tc corroboration + debounce
+    bulk_loss_threshold_pct: float = 2.0        # bulk-only trigger, percent-points
+    tc_overlimit_threshold: int = 2000          # HTB congestion proxy per poll
+    trigger_consecutive: int = 2                # require N consecutive bad decisions
 
     # ---- Safety constraints ----
     max_step_frac: float = 0.15          # max ±15% change per apply
@@ -77,4 +83,4 @@ class ControllerConfig:
 
 
     # ---- Apply behavior ----
-    apply_enabled: bool = False  # dry-run by default
+    apply_enabled: bool = False  # dry-run by default; main.py sets it from --apply

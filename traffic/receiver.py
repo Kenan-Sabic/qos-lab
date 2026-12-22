@@ -211,6 +211,7 @@ def main():
                 if args.duration > 0 and (now - start) >= args.duration:
                     break
 
+
                 got = False
                 for klass, s in socks.items():
                     try:

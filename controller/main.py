@@ -58,7 +58,7 @@ def build_argparser() -> argparse.ArgumentParser:
              "Example: --ssh-opt StrictHostKeyChecking=accept-new"
     )
 
-    ap.add_argument("--strategy", default="threshold_v1", help="Controller strategy name (e.g., threshold_v1).")
+    ap.add_argument("--strategy", default="threshold_ewma_v1", help="Controller strategy name (e.g., threshold_v1).")
     ap.add_argument("--apply", action="store_true", help="Actually apply policy changes (default: dry-run).")
 
 
@@ -126,6 +126,10 @@ def main() -> int:
         # SSH
         ssh_key_path=(args.ssh_key or None),
         ssh_args=ssh_args,
+
+        # Strategy / actuation
+        strategy_name=args.strategy,
+        apply_enabled=args.apply,
 
         # Runtime control
         stop_file=(args.stop_file or None),

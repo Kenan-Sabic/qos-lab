@@ -3,6 +3,7 @@ import os
 import signal
 import time
 import json
+import hashlib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -14,6 +15,12 @@ from controller.ingest_receiver_ssh import ReceiverLogPollerSSH
 from controller.ingest_tc_ssh import TcStatsPollerSSH
 from controller.state import EwmaState
 from controller.strategies.registry import REGISTRY
+from controller.actuate_ssh import apply_policy_over_ssh
+
+def _policy_hash(pol: Dict[str, Any]) -> str:
+    # stable hash for “same proposal” detection
+    s = json.dumps(pol, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(s.encode("utf-8")).hexdigest()
 
 
 def _agg_receiver_records(records: List[Dict[str, Any]]) -> Dict[str, Dict[str, float]]:
@@ -105,6 +112,9 @@ class ControllerApp:
         ctrl_state = {
             "last_decision_s": -1e9,
             "last_apply_s": -1e9,
+            "last_proposed_s": -1e9,
+            "last_proposed_hash": None,
+            "last_proposed_policy": None,
         }
 
 
@@ -159,14 +169,21 @@ class ControllerApp:
                     "tc_delta": tc_delta,
                     "rx_poll_rc": getattr(rx_poller, "last_rc", None),
                     "rx_poll_err": getattr(rx_poller, "last_err", ""),
+                    "tc_poll_ok": bool(tc_raw),
                 })
 
                 # 4) decision every control interval
                 if (now_rel - float(ctrl_state["last_decision_s"])) >= float(self.cfg.control_interval_s):
                     ctrl_state["last_decision_s"] = now_rel
 
-                    decision = strategy.decide(obs=obs, state=ctrl_state, current_policy=current_policy)
+                    # In dry-run, feed last proposed policy back in so proposals evolve over time
+                    effective_policy = current_policy
+                    if not self.cfg.apply_enabled:
+                        effective_policy = ctrl_state.get("last_proposed_policy") or current_policy
 
+                    decision = strategy.decide(obs=obs, state=ctrl_state, current_policy=effective_policy)
+
+                    # Log the decision (exactly once)
                     logger.log_decision({
                         "t_rel_s": now_rel,
                         "strategy": self.cfg.strategy_name,
@@ -177,10 +194,87 @@ class ControllerApp:
                         "apply_enabled": bool(self.cfg.apply_enabled),
                     })
 
-                    # Phase B2 (later): apply inside decision cadence
+                    # Virtual apply for dry-run: record and advance the "effective current policy"
+                    if (not self.cfg.apply_enabled) and decision.action == "propose" and decision.new_policy is not None:
+                        h = _policy_hash(decision.new_policy)
+                        last_h = ctrl_state.get("last_proposed_hash")
+
+                        if h != last_h:
+                            ctrl_state["last_proposed_hash"] = h
+                            ctrl_state["last_proposed_policy"] = decision.new_policy
+                            ctrl_state["last_proposed_s"] = now_rel
+
+                            logger.write({
+                                "type": "dryrun_apply",
+                                "t_rel_s": now_rel,
+                                "strategy": self.cfg.strategy_name,
+                                "proposal_hash": h,
+                            })
+
+
                     if self.cfg.apply_enabled and decision.new_policy is not None and decision.action in ("propose", "apply"):
-                        # TODO: actuate and update ctrl_state["last_apply_s"], current_policy
-                        pass
+
+                        # Don’t spam re-applying identical policies
+                        new_h = _policy_hash(decision.new_policy)
+                        last_applied_h = ctrl_state.get("last_applied_hash")
+                        if new_h == last_applied_h:
+                            logger.write({
+                                "type": "apply_skip",
+                                "t_rel_s": now_rel,
+                                "reason": "same_policy_hash",
+                                "proposal_hash": new_h,
+                            })
+                        else:
+                            logger.write({
+                                "type": "apply_attempt",
+                                "t_rel_s": now_rel,
+                                "strategy": self.cfg.strategy_name,
+                                "proposal_hash": new_h,
+                            })
+
+                            # Use the same router we poll tc from
+                            target = tc_poller.target
+                            ssh_cfg = tc_poller.ssh_cfg
+
+                            res = apply_policy_over_ssh(
+                                target=target,
+                                ssh_cfg=ssh_cfg,
+                                policy=decision.new_policy,
+                                remote_policy_path="/tmp/policy.json",
+                                apply_py_path="/root/testbed/qos/apply.py",
+                                verify_show_py=f"{tc_poller.router_dest_dir}/show.py",  # you already store router_dest_dir
+                                iface=tc_poller.iface,
+                                timeout_s=20.0,
+                            )
+
+                            logger.write({
+                                "type": "apply_result",
+                                "t_rel_s": now_rel,
+                                "strategy": self.cfg.strategy_name,
+                                "proposal_hash": new_h,
+                                "ok": bool(res.ok),
+                                "rc": int(res.rc),
+                                "stdout": res.stdout[-2000:],  # keep logs bounded
+                                "stderr": res.stderr[-2000:],
+                                "remote_policy_path": res.remote_policy_path,
+                            })
+
+                            if res.ok:
+                                ctrl_state["last_apply_s"] = now_rel
+                                ctrl_state["last_applied_hash"] = new_h
+                                current_policy = decision.new_policy  # IMPORTANT: advance current policy
+
+                                if res.verify_json is not None:
+                                    logger.write({
+                                        "type": "apply_verify",
+                                        "t_rel_s": now_rel,
+                                        "strategy": self.cfg.strategy_name,
+                                        "proposal_hash": new_h,
+                                        "show": res.verify_json,
+                                    })
+                            else:
+                                # If apply failed, do NOT advance current_policy / last_apply_s
+                                pass
 
                 time.sleep(max(0.05, float(self.cfg.poll_interval_s)))
 
