@@ -62,3 +62,4 @@ qos_s2_200,2026-01-14T14:28:42+01:00,qos,13bcd4d,true,traffic/scenarios/scenario
 20260204_173307__controller__scenario3__link200__08cb0b7__bulk_propose,2026-02-04T17:33:07+01:00,controller,08cb0b7,true,traffic/scenarios/scenario3.json,""
 20260204_173709__controller__scenario3__link200__08cb0b7__bulk_propose,2026-02-04T17:37:09+01:00,controller,08cb0b7,true,traffic/scenarios/scenario3.json,""
 20260204_184417__controller__scenario3__link200__08cb0b7__bulk_propose,2026-02-04T18:44:17+01:00,controller,08cb0b7,true,traffic/scenarios/scenario3.json,""
+20261222_153752__baseline__scenario3__link200__e678203__dryrun,2026-12-22T15:37:52+01:00,baseline,e678203,true,traffic/scenarios/scenario3.json,"debian dry run"

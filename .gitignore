@@ -4,6 +4,7 @@ results/*
 runs/
 !runs/.gitkeep
 *.log
+runs.csv
 
 # Python
 __pycache__/

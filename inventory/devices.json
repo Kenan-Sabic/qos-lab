@@ -33,9 +33,9 @@
       "role": "router",
       "user": "root",
       "ip": "192.168.200.11",
-      "dest": "/root",
+      "dest": "/root/testbed/qos",
       "push": "qos",
-      "tags": ["dist"],
+      "tags": ["core"],
       "qos": {
         "egress_ifaces": ["eth2"],
         "default_iface": "eth2",
