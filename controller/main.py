@@ -127,6 +127,10 @@ def main() -> int:
         ssh_key_path=(args.ssh_key or None),
         ssh_args=ssh_args,
 
+        # Strategy / actuation
+        strategy_name=args.strategy,
+        apply_enabled=args.apply,
+
         # Runtime control
         stop_file=(args.stop_file or None),
     )

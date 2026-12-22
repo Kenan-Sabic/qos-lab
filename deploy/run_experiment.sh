@@ -287,6 +287,14 @@ echo "[run] receiver pid=${RX_PID}"
 if [[ "${MODE}" == "controller" ]]; then
   echo "[run] starting controller (local)..."
 
+  # CONTROLLER_APPLY=0 runs the controller as a dry run (decisions logged, tc untouched)
+  CONTROLLER_APPLY="${CONTROLLER_APPLY:-1}"
+  CONTROLLER_APPLY_ARGS=()
+  if [[ "${CONTROLLER_APPLY}" == "1" ]]; then
+    CONTROLLER_APPLY_ARGS=(--apply)
+  fi
+  echo "[run] controller apply=${CONTROLLER_APPLY}"
+
   CONTROLLER_STOP_FILE="${RESULTS_DIR}/STOP_CONTROLLER"
   rm -f "${CONTROLLER_STOP_FILE}"
 
@@ -305,6 +313,7 @@ if [[ "${MODE}" == "controller" ]]; then
       --ssh-opt "ServerAliveCountMax=3" \
       --strategy "threshold_ewma_v1"\
       --ewma-alpha "0.3"\
+      "${CONTROLLER_APPLY_ARGS[@]}" \
       --stop-file "${CONTROLLER_STOP_FILE}" \
       > "${RESULTS_DIR}/controller.stdout" 2>&1
   ) &
